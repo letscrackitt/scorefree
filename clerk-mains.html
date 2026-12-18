@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>IBPS &amp; SBI Clerk Mains Free Sectional Test Window | SCOREFREE</title>
-<meta name="description" content="Prepare for IBPS Clerk Mains and SBI Clerk Mains with free, challenging Quantitative Aptitude and Reasoning Ability sectional tests, timed practice and solutions."><meta name="robots" content="index, follow"><meta property="og:title" content="IBPS &amp; SBI Clerk Mains Quant and Reasoning Practice | SCOREFREE"><meta property="og:description" content="Free timed Quant and Reasoning sectional tests for IBPS Clerk Mains and SBI Clerk Mains."><meta name="twitter:card" content="summary"><meta name="twitter:title" content="IBPS &amp; SBI Clerk Mains Quant and Reasoning Practice"><meta name="twitter:description" content="Free challenging timed sectional tests with solutions."><meta property="og:type" content="website"><meta property="og:url" content="https://letscrackitt.github.io/scorefree/clerk-mains.html">
+<meta name="description" content="Prepare for IBPS Clerk Mains and SBI Clerk Mains with free English, General and Financial Awareness, Quantitative Aptitude and Reasoning sectional tests."><meta name="robots" content="index, follow"><meta property="og:title" content="IBPS &amp; SBI Clerk Mains English, GA, Quant &amp; Reasoning Practice | SCOREFREE"><meta property="og:description" content="Free timed English, General/Financial Awareness, Quant and Reasoning tests for IBPS Clerk Mains and SBI Clerk Mains."><meta name="twitter:card" content="summary"><meta name="twitter:title" content="IBPS &amp; SBI Clerk Mains Quant and Reasoning Practice"><meta name="twitter:description" content="Free challenging Mains-level sectional tests with solutions across all four subjects."><meta property="og:type" content="website"><meta property="og:url" content="https://letscrackitt.github.io/scorefree/clerk-mains.html">
 <link rel="canonical" href="https://letscrackitt.github.io/scorefree/clerk-mains.html">
 <style>
 :root{--ink:#202037;--muted:#686982;--line:#e4e4ee;--purple:#5b4ce2;--pale:#f6f5ff;--green:#16845b;--amber:#b97912;--red:#c44949;--bg:#f5f6fb}
@@ -606,7 +606,7 @@ function beginNormalTest(){startSelectedTest();}
 if(launchParams.get('exam') && launchParams.get('subject')){
   // Correct flow: selected test -> instructions and marking scheme -> user starts test.
   const e=launchParams.get('exam'),s=launchParams.get('subject');
-  if(!['ibps','sbi'].includes(e) || !['reasoning','quant'].includes(s)){
+  if(!['ibps','sbi'].includes(e) || !['reasoning','quant','english','awareness'].includes(s)){
     document.getElementById('launchTitle').textContent='Invalid test selection';
     document.getElementById('instructionSubtitle').textContent='Please return to SCOREFREE and choose an exam, subject and test.';
   }
