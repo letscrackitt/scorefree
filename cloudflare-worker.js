@@ -22,8 +22,8 @@ export default {
 
     try {
       const body = await request.json();
-      if (!Array.isArray(body.pages) || body.pages.length < 1 || body.pages.length > 4) {
-        return json({ error: "Send between 1 and 4 PDF pages per batch." }, 400, cors);
+      if (!Array.isArray(body.pages) || body.pages.length < 1 || body.pages.length > 6) {
+        return json({ error: "Send between 1 and 6 PDF pages per batch." }, 400, cors);
       }
 
       const prompt = [
