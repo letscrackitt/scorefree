@@ -15,6 +15,7 @@ export default {
       "Vary": "Origin"
     };
     if (request.method === "OPTIONS") return new Response(null, { headers: cors });
+    if (origin && !ALLOWED_ORIGINS.includes(origin)) return json({ error: "Origin not allowed." }, 403, cors);
     if (request.method !== "POST") return json({ error: "Use POST." }, 405, cors);
     if (!env.GEMINI_API_KEY) return json({ error: "Gemini API key is not configured on the Worker." }, 500, cors);
 
@@ -39,7 +40,7 @@ export default {
       }];
       for (const page of body.pages) {
         if (typeof page.data !== "string" || !page.data.startsWith("data:image/")) continue;
-        const match = page.data.match(/^data:(image\\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
+        const match = page.data.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
         if (!match) continue;
         parts.push({ text: "Original PDF page " + Number(page.page) + ":" });
         parts.push({ inline_data: { mime_type: match[1], data: match[2] } });
