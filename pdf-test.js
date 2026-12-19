@@ -42,7 +42,7 @@ $("convertBtn").onclick=async()=>{
   }
   if(!parsed.length){setStatus("Could not confidently detect numbered questions. Try a text-based PDF with numbered questions and options.");$("convertBtn").disabled=false;return;}
   // Keep original page references. Each detected question receives a page image in original order.
-  parsed.forEach((q,i)=>{const hit=pageTexts.find(p=>p.text.includes(q.text.slice(0,Math.min(28,q.text.length))));q.sourcePage=(hit||pageTexts[Math.min(i,pageTexts.length-1)]).image;q.sourcePageNo=(hit||pageTexts[Math.min(i,pageTexts.length-1)]).page;});
+  parsed.forEach((q,i)=>{const needle=q.text.replace(/\s+/g," ").trim().slice(0,Math.min(24,q.text.length));const hit=pageTexts.find(p=>p.text.replace(/\s+/g," ").includes(needle));const pageIndex=hit?pageTexts.indexOf(hit):Math.min(i,pageTexts.length-1);q.sourcePageNo=pageTexts[pageIndex].page;q.sourcePages=pageTexts.slice(Math.max(0,pageIndex-1),pageIndex+1);});
   // Carry shared DI/puzzle directions forward until another explicit directions block appears.
   let shared="";for(const q of parsed){if(/directions?|study the following|read the following|following table|following graph|following data|following arrangement|following information/i.test(q.context+" "+q.text.slice(0,180))&&q.context.length>15)shared=q.context;if(!q.context&&shared)q.context=shared;}
   questions=parsed;answers=questions.map(()=>null);marked=questions.map(()=>false);
@@ -65,7 +65,7 @@ function renderTest(){
  const q=questions[current];$("testProgress").textContent="Question "+(current+1)+" of "+questions.length;$("testBar").style.width=((current+1)/questions.length*100)+"%";
  $("questionText").textContent=q.text;
  $("setContext").textContent=q.context||"Shared directions / set information is visible in the original page below.";show("setContext");
- $("sourcePage").src=q.sourcePage;show("sourcePage");
+ $("sourcePages").innerHTML=q.sourcePages.map(p=>'<div class="pdf-muted">Original PDF · page '+p.page+'</div><img class="pdf-source" alt="Original PDF page '+p.page+'" src="'+p.image+'">').join("");show("sourcePages");
  $("options").innerHTML=q.options.length?q.options.map(o=>'<label class="pdf-option"><input type="radio" name="pdf-answer" value="'+esc(o.key)+'" '+(answers[current]===o.key?"checked":"")+'> <b>'+esc(o.key)+'.</b> '+esc(o.text)+'</label>').join(""):'<p class="pdf-muted">No MCQ options were confidently detected. Use the original page reference above to read the full question.</p>';
  $("options").querySelectorAll("input").forEach(el=>el.onchange=()=>{answers[current]=el.value;renderPalette();});
  $("markBtn").textContent=marked[current]?"Unmark review":"Mark for review";renderPalette();renderTimer();
