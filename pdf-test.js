@@ -82,15 +82,25 @@ $("startBtn").onclick=()=>{
  current=0;seconds=estimateTime(questions)*60;hide("reviewPanel");show("testPanel");renderTest();clearInterval(tick);tick=setInterval(()=>{seconds--;renderTimer();if(seconds<=0)submit();},1000);
 };
 function renderTimer(){const m=Math.floor(seconds/60),s=seconds%60;$("timer").textContent=String(m).padStart(2,"0")+":"+String(s).padStart(2,"0");}
+function getSetHeading(q){
+ const source=(q.context||"");
+ const range=source.match(/(?:directions?|comprehension|questions?)\\s*\\(?\\s*(?:que(?:stion)?\\s*no\\.?\\s*)?(\\d+)\\s*[-–to]+\\s*(\\d+)\\s*\\)?/i)
+  || source.match(/(?:que(?:stion)?\\s*no\\.?|q\\.)\\s*(\\d+)\\s*[-–to]+\\s*(\\d+)/i);
+ if(range)return "Comprehension: (Que No. "+range[1]+" - "+range[2]+")";
+ return q.context?"Comprehension / Directions":"Question";
+}
 function renderTest(){
- const q=questions[current];$("testProgress").textContent="Question "+(current+1)+" of "+questions.length;$("testBar").style.width=((current+1)/questions.length*100)+"%";
+ const q=questions[current];$("testProgress").textContent="Question No. "+(current+1)+" of "+questions.length;$("testBar").style.width=((current+1)/questions.length*100)+"%";
  $("questionText").textContent=q.text;
- $("questionSetLabel").textContent=(q.context?"Shared set · directions/visual stay fixed while you move through this set":"Individual question");
- $("setContext").textContent=q.context||"No separate directions were detected for this question. Check the visual reference below if this is part of a shared set.";
- const contextPages=(q.contextPages&&q.contextPages.length?q.contextPages:(q.sourcePages||[]).slice(0,-1));
- $("contextVisuals").innerHTML=contextPages.map(p=>'<div class="pdf-muted">Shared set visual · PDF page '+p.page+'</div><img class="pdf-context-image" alt="Shared DI chart, table or puzzle directions from PDF page '+p.page+'" src="'+p.image+'">').join("");
- if(!contextPages.length){$("contextVisuals").innerHTML='<p class="pdf-muted">No separate set image was detected. The question text and directions are shown above.</p>';}
- const refs=(q.sourcePages||[]).filter(p=>!contextPages.some(c=>c.page===p.page));
+ $("questionSetLabel").textContent="Question:";
+ $("setContext").textContent=q.context||"No shared directions were detected for this question.";
+ $("setContext").classList.toggle("pdf-hide",!q.context);
+ $("contextVisuals").innerHTML=(q.contextPages||[]).map(p=>'<div class="pdf-muted">Set visual · PDF page '+p.page+'</div><img class="pdf-context-image" alt="Shared DI chart, table or puzzle directions from PDF page '+p.page+'" src="'+p.image+'">').join("");
+ const heading=getSetHeading(q);
+ const headingEl=document.getElementById("contextSetHeading");
+ if(headingEl)headingEl.textContent=heading;
+ if(!q.contextPages||!q.contextPages.length){$("contextVisuals").innerHTML="";}
+ const refs=(q.sourcePages||[]).filter(p=>!(q.contextPages||[]).some(c=>c.page===p.page));
  $("sourcePages").innerHTML=refs.length?'<details><summary>View original question page reference</summary>'+refs.map(p=>'<div class="pdf-muted">Original PDF · page '+p.page+'</div><img class="pdf-source" alt="Original PDF question page '+p.page+'" src="'+p.image+'">').join("")+'</details>':'';
  $("options").innerHTML=q.options.length?q.options.map(o=>'<label class="pdf-option"><input type="radio" name="pdf-answer" value="'+esc(o.key)+'" '+(answers[current]===o.key?"checked":"")+'> <b>'+esc(o.key)+'.</b> '+esc(o.text)+'</label>').join(""):'<p class="pdf-muted">No MCQ options were confidently detected. Use the optional original page reference to read the full question.</p>';
  $("options").querySelectorAll("input").forEach(el=>el.onchange=()=>{answers[current]=el.value;renderPalette();});
