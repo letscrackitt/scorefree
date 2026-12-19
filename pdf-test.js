@@ -37,7 +37,7 @@ $("convertBtn").onclick=async()=>{
   let parsed=splitQuestions(clean(full));
   if(parsed.length<2){setStatus("This looks like a scanned PDF or the text layout is unusual. Starting OCR in your browser…",88);
    try{const {createWorker}=await import("https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.esm.min.js");const worker=await createWorker("eng");full="";for(let i=0;i<pdfPages.length;i++){} 
-    for(let i=0;i<pageTexts.length;i++){setStatus("OCR page "+(i+1)+" of "+pdf.numPages+"…",88+Math.round((i+1)/pdf.numPages*10));const r=await worker.recognize(pageTexts[i].image);full+="\n"+r.data.text;}await worker.terminate();parsed=splitQuestions(clean(full));
+    for(let i=0;i<pageTexts.length;i++){setStatus("OCR page "+(i+1)+" of "+pdf.numPages+"…",88+Math.round((i+1)/pdf.numPages*10));const r=await worker.recognize(pageTexts[i].image);pageTexts[i].text=r.data.text;full+="\n"+r.data.text;}await worker.terminate();parsed=splitQuestions(clean(full));
    }catch(e){console.warn("OCR unavailable",e);}
   }
   if(!parsed.length){setStatus("Could not confidently detect numbered questions. Try a text-based PDF with numbered questions and options.");$("convertBtn").disabled=false;return;}
