@@ -31,7 +31,7 @@ function parsePageQuestions(pages){
    const first=opts[0].index;
    let qtext=raw.slice(0,first).replace(/(?:SOLUTION|YES OFFICER Subscription)/gi,"").trim();
    qtext=qtext.replace(/IBPS Clerk Mains\s*\d{4}/gi,"").trim();
-   const choices=opts.map(m=>({key:m[1].toUpperCase(),text:m[2].trim()}));
+   const choices=opts.slice(0,5).map(m=>({key:m[1].toUpperCase(),text:m[2].trim()}));
    out.push({number:out.length+1,text:qtext,options:choices,context:sharedText,contextPages:sharedPages.slice(),sourcePages:[page],sourcePageNo:page.page,answer:null});
   }else if(raw.length>35){
    if(/IBPS Clerk Mains\s*\d{4}/i.test(raw)||/following|ratio|graph|table|chart|arrangement|information|students|printing unit|sheets|shift/i.test(raw)){
