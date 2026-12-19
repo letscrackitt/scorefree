@@ -21,6 +21,26 @@ function splitQuestions(text){
  if(currentQ)out.push(currentQ);
  return out;
 }
+function parsePageQuestions(pages){
+ const out=[];let sharedPages=[],sharedText="";
+ const option=/^\s*\(?([A-E])\)?[.)]\s*(.+)$/gim;
+ for(const page of pages){
+  const raw=clean(page.text||"");if(!raw)continue;
+  const opts=[...raw.matchAll(option)];
+  if(opts.length>=3){
+   const first=opts[0].index;
+   let qtext=raw.slice(0,first).replace(/(?:SOLUTION|YES OFFICER Subscription)/gi,"").trim();
+   qtext=qtext.replace(/IBPS Clerk Mains\s*\d{4}/gi,"").trim();
+   const choices=opts.map(m=>({key:m[1].toUpperCase(),text:m[2].trim()}));
+   out.push({number:out.length+1,text:qtext,options:choices,context:sharedText,contextPages:sharedPages.slice(),sourcePages:[page],sourcePageNo:page.page,answer:null});
+  }else if(raw.length>35){
+   if(/IBPS Clerk Mains\s*\d{4}/i.test(raw)||/following|ratio|graph|table|chart|arrangement|information|students|printing unit|sheets|shift/i.test(raw)){
+    sharedText=raw.replace(/(?:SOLUTION|YES OFFICER Subscription)/gi,"").trim();sharedPages=[page];
+   }else if(sharedPages.length){sharedText+="\n"+raw;sharedPages.push(page);}
+  }
+ }
+ return out;
+}
 function estimateTime(qs){return Math.max(5,Math.ceil(qs.reduce((s,q)=>s+(q.options.length>=4?65:55)+(q.context?12:0)+(q.text.length>350?25:0),0)/60));}
 $("convertBtn").onclick=async()=>{
  const file=$("pdfFile").files[0];if(!file)return;
@@ -40,9 +60,9 @@ $("convertBtn").onclick=async()=>{
     for(let i=0;i<pageTexts.length;i++){setStatus("OCR page "+(i+1)+" of "+pdf.numPages+"…",88+Math.round((i+1)/pdf.numPages*10));const r=await worker.recognize(pageTexts[i].image);pageTexts[i].text=r.data.text;full+="\n"+r.data.text;}await worker.terminate();parsed=splitQuestions(clean(full));
    }catch(e){console.warn("OCR unavailable",e);}
   }
-  if(!parsed.length){setStatus("Could not confidently detect numbered questions. Try a text-based PDF with numbered questions and options.");$("convertBtn").disabled=false;return;}
+  if(parsed.length<2){parsed=parsePageQuestions(pageTexts);}\n  if(!parsed.length){setStatus("Could not detect question pages. This PDF may need a different OCR language or layout handler.");$("convertBtn").disabled=false;return;}
   // Keep original page references. Each detected question receives a page image in original order.
-  parsed.forEach((q,i)=>{const needle=q.text.replace(/\s+/g," ").trim().slice(0,Math.min(24,q.text.length));const hit=pageTexts.find(p=>p.text.replace(/\s+/g," ").includes(needle));const pageIndex=hit?pageTexts.indexOf(hit):Math.min(i,pageTexts.length-1);q.sourcePageNo=pageTexts[pageIndex].page;q.sourcePages=pageTexts.slice(Math.max(0,pageIndex-1),pageIndex+1);});
+  parsed.forEach((q,i)=>{if(q.sourcePages&&q.sourcePages.length)return;const needle=q.text.replace(/\s+/g," ").trim().slice(0,Math.min(24,q.text.length));const hit=pageTexts.find(p=>p.text.replace(/\s+/g," ").includes(needle));const pageIndex=hit?pageTexts.indexOf(hit):Math.min(i,pageTexts.length-1);q.sourcePageNo=pageTexts[pageIndex].page;q.sourcePages=pageTexts.slice(Math.max(0,pageIndex-1),pageIndex+1);});
   // Carry shared DI/puzzle directions forward until another explicit directions block appears.
   let shared="";for(const q of parsed){if(/directions?|study the following|read the following|following table|following graph|following data|following arrangement|following information/i.test(q.context+" "+q.text.slice(0,180))&&q.context.length>15)shared=q.context;if(!q.context&&shared)q.context=shared;}
   questions=parsed;answers=questions.map(()=>null);marked=questions.map(()=>false);
