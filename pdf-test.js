@@ -85,9 +85,14 @@ function renderTimer(){const m=Math.floor(seconds/60),s=seconds%60;$("timer").te
 function renderTest(){
  const q=questions[current];$("testProgress").textContent="Question "+(current+1)+" of "+questions.length;$("testBar").style.width=((current+1)/questions.length*100)+"%";
  $("questionText").textContent=q.text;
- $("setContext").textContent=q.context||"Shared directions / set information is visible in the original page below.";show("setContext");
- $("sourcePages").innerHTML=q.sourcePages.map(p=>'<div class="pdf-muted">Original PDF · page '+p.page+'</div><img class="pdf-source" alt="Original PDF page '+p.page+'" src="'+p.image+'">').join("");show("sourcePages");
- $("options").innerHTML=q.options.length?q.options.map(o=>'<label class="pdf-option"><input type="radio" name="pdf-answer" value="'+esc(o.key)+'" '+(answers[current]===o.key?"checked":"")+'> <b>'+esc(o.key)+'.</b> '+esc(o.text)+'</label>').join(""):'<p class="pdf-muted">No MCQ options were confidently detected. Use the original page reference above to read the full question.</p>';
+ $("questionSetLabel").textContent=(q.context?"Shared set · directions/visual stay fixed while you move through this set":"Individual question");
+ $("setContext").textContent=q.context||"No separate directions were detected for this question. Check the visual reference below if this is part of a shared set.";
+ const contextPages=(q.contextPages&&q.contextPages.length?q.contextPages:(q.sourcePages||[]).slice(0,-1));
+ $("contextVisuals").innerHTML=contextPages.map(p=>'<div class="pdf-muted">Shared set visual · PDF page '+p.page+'</div><img class="pdf-context-image" alt="Shared DI chart, table or puzzle directions from PDF page '+p.page+'" src="'+p.image+'">').join("");
+ if(!contextPages.length){$("contextVisuals").innerHTML='<p class="pdf-muted">No separate set image was detected. The question text and directions are shown above.</p>';}
+ const refs=(q.sourcePages||[]).filter(p=>!contextPages.some(c=>c.page===p.page));
+ $("sourcePages").innerHTML=refs.length?'<details><summary>View original question page reference</summary>'+refs.map(p=>'<div class="pdf-muted">Original PDF · page '+p.page+'</div><img class="pdf-source" alt="Original PDF question page '+p.page+'" src="'+p.image+'">').join("")+'</details>':'';
+ $("options").innerHTML=q.options.length?q.options.map(o=>'<label class="pdf-option"><input type="radio" name="pdf-answer" value="'+esc(o.key)+'" '+(answers[current]===o.key?"checked":"")+'> <b>'+esc(o.key)+'.</b> '+esc(o.text)+'</label>').join(""):'<p class="pdf-muted">No MCQ options were confidently detected. Use the optional original page reference to read the full question.</p>';
  $("options").querySelectorAll("input").forEach(el=>el.onchange=()=>{answers[current]=el.value;renderPalette();});
  $("markBtn").textContent=marked[current]?"Unmark review":"Mark for review";renderPalette();renderTimer();
 }
