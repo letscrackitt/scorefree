@@ -60,7 +60,8 @@ $("convertBtn").onclick=async()=>{
     for(let i=0;i<pageTexts.length;i++){setStatus("OCR page "+(i+1)+" of "+pdf.numPages+"…",88+Math.round((i+1)/pdf.numPages*10));const r=await worker.recognize(pageTexts[i].image);pageTexts[i].text=r.data.text;full+="\n"+r.data.text;}await worker.terminate();parsed=splitQuestions(clean(full));
    }catch(e){console.warn("OCR unavailable",e);}
   }
-  if(parsed.length<2){parsed=parsePageQuestions(pageTexts);}\n  if(!parsed.length){setStatus("Could not detect question pages. This PDF may need a different OCR language or layout handler.");$("convertBtn").disabled=false;return;}
+  if(parsed.length<2){parsed=parsePageQuestions(pageTexts);}
+  if(!parsed.length){setStatus("Could not detect question pages. This PDF may need a different OCR language or layout handler.");$("convertBtn").disabled=false;return;}
   // Keep original page references. Each detected question receives a page image in original order.
   parsed.forEach((q,i)=>{if(q.sourcePages&&q.sourcePages.length)return;const needle=q.text.replace(/\s+/g," ").trim().slice(0,Math.min(24,q.text.length));const hit=pageTexts.find(p=>p.text.replace(/\s+/g," ").includes(needle));const pageIndex=hit?pageTexts.indexOf(hit):Math.min(i,pageTexts.length-1);q.sourcePageNo=pageTexts[pageIndex].page;q.sourcePages=pageTexts.slice(Math.max(0,pageIndex-1),pageIndex+1);});
   // Carry shared DI/puzzle directions forward until another explicit directions block appears.
