@@ -63,7 +63,7 @@ $("convertBtn").onclick=async()=>{
  $("convertBtn").disabled=true;pageImageMap=new Map();questions=[];
  try{
   const data=new Uint8Array(await file.arrayBuffer()),pdf=await pdfjsLib.getDocument({data}).promise;
-  const batchSize=4;let previousContext="",total=0;
+  const batchSize=6;let previousContext="",total=0;
   for(let first=1;first<=pdf.numPages;first+=batchSize){
    const last=Math.min(pdf.numPages,first+batchSize-1),batch=[];
    setStatus("Preparing pages "+first+"–"+last+" of "+pdf.numPages+"…",Math.round((first-1)/pdf.numPages*90));
