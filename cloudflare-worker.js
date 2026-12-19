@@ -27,25 +27,38 @@ export default {
       const parts = [{
         text: [
           "You are an expert exam-paper digitisation engine for Indian banking exams (IBPS/SBI/RRB).",
-          "Read the attached page images carefully. Extract ONLY questions actually printed in the PDF. Never invent missing words, choices, answers, diagrams or questions.",
+          "PRIMARY TASK: Extract questions as clean, editable text from the supplied PDF PAGE EXTRACTED TEXT. The extracted text is the primary source. Use any attached page image only to recover missing text or understand a chart, graph, table, diagram or visual puzzle. Never return a screenshot or a whole-page image as a substitute for question text.",
+          "Separate each individual question from shared set directions. question_text must contain ONLY the individual question being asked. Put shared instructions, puzzle clues and caselet context in set_directions. Put every option in its own options entry. Preserve mathematical notation and the original wording/order. Never combine question text with its options or shared directions.",
+          "Do not invent, solve, paraphrase, or omit printed questions. If extracted text is fragmented, use the page image to reconstruct it. If a page has no questions, do not fabricate one."
           "CRITICAL GROUPING: A directions/comprehension block may introduce a set of 2-5 or more questions. Attach the complete shared directions to EVERY question in that set. A question must contain only the individual ask, not repeat the whole directions. Preserve the original order.",
-          "DI: preserve chart/table/graph/caselet as a visual reference by listing every page number needed in set_pages. Do not try to convert chart data into prose if the original visual is clearer.",
-          "REASONING: include all puzzle premises, conditions and clues in set_directions for each question in that puzzle. Do not mistake a clue line for a separate question.",
+          "DI: put the actual question in question_text and shared caselet instructions in set_directions. List the exact PDF page numbers containing the shared chart/table/graph in set_pages. The client will show those visual references separately; do not put the whole page contents into question_text."
+          "REASONING: include all common puzzle premises, conditions and clues in set_directions for every question in that puzzle. Do not treat clue statements as individual questions. List pages containing a puzzle diagram in set_pages only when a visual is genuinely needed."
           "QUANT: preserve mathematical notation, fractions, roots, percentages, equations and units exactly as visible. GA/English: keep each question and its options distinct. For bilingual pages, prefer the clearest English text and do not duplicate Hindi/English as separate questions.",
           "Options must be separate and in original order. Extract answer only if an explicit answer key/solution is visible on these pages; otherwise use null. Do not solve questions.",
           "Pages are labelled with their original PDF page numbers. Use those exact numbers in source_page and set_pages.",
           "Previous batch context (may be empty): " + (body.previousContext || "none"),
-          "Return valid JSON only with this shape: {questions:[{source_page:number,question_text:string,options:[{label:string,text:string}],set_id:string|null,set_directions:string|null,set_pages:[number],question_type:string,answer:string|null,explanation:string|null}],continuation_context:string}. If a page has no questions, return no question for it but preserve set directions in continuation_context. If uncertain, do not hallucinate."
+          "Return valid JSON only with this shape: {questions:[{source_page:number,question_text:string,options:[{label:string,text:string}],set_id:string|null,set_directions:string|null,set_pages:[number],question_type:string,answer:string|null,explanation:string|null}],continuation_context:string}. question_text must be only the individual ask, never a whole page, directions block, or screenshot description. set_pages must contain only pages with shared visuals needed to answer the set, not ordinary question pages. If a page has no questions, preserve useful shared directions in continuation_context. If uncertain, do not hallucinate."
         ].join("\n")
       }];
+      let validPages = 0;
       for (const page of body.pages) {
-        if (typeof page.data !== "string" || !page.data.startsWith("data:image/")) continue;
-        const match = page.data.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
-        if (!match) continue;
-        parts.push({ text: "Original PDF page " + Number(page.page) + ":" });
-        parts.push({ inline_data: { mime_type: match[1], data: match[2] } });
+        const pageNumber = Number(page.page);
+        if (!Number.isFinite(pageNumber) || pageNumber < 1) continue;
+        validPages++;
+        const extractedText = typeof page.text === "string" ? page.text.slice(0, 30000) : "";
+        parts.push({
+          text: "PDF PAGE " + pageNumber + " — EXTRACTED TEXT (PRIMARY SOURCE):\\n" +
+            (extractedText.trim() || "[No selectable text on this page; use the attached image if present.]")
+        });
+        if (typeof page.data === "string" && page.data.startsWith("data:image/")) {
+          const match = page.data.match(/^data:(image\\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
+          if (match) {
+            parts.push({ text: "VISUAL REFERENCE FOR PDF PAGE " + pageNumber + ". Use this image only to read diagrams, charts, tables, or text missing from extraction. Do not reproduce the whole page as a question." });
+            parts.push({ inline_data: { mime_type: match[1], data: match[2] } });
+          }
+        }
       }
-      if (parts.length < 3) return json({ error: "No valid page images received." }, 400, cors);
+      if (validPages < 1) return json({ error: "No valid PDF pages received." }, 400, cors);
 
       const response = await fetch("https://generativelanguage.googleapis.com/v1beta/models/" + MODEL + ":generateContent?key=" + encodeURIComponent(env.GEMINI_API_KEY), {
         method: "POST",
