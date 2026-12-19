@@ -2,7 +2,7 @@ import * as pdfjsLib from "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.10.38
 pdfjsLib.GlobalWorkerOptions.workerSrc = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.10.38/pdf.worker.min.mjs";
 const $=id=>document.getElementById(id);
 let questions=[],answers=[],marked=[],current=0,seconds=0,tick=null,pdfPages=[];
-const GEMINI_WORKER_URL = "PASTE_YOUR_CLOUDFLARE_WORKER_URL_HERE";
+const GEMINI_WORKER_URL = "https://scorefree.gold24cc.workers.dev";
 let pageImageMap = new Map();
 const show=(id)=>$(id).classList.remove("pdf-hide"),hide=(id)=>$(id).classList.add("pdf-hide");
 $("pdfFile").addEventListener("change",()=>{$("convertBtn").disabled=!$("pdfFile").files.length;$("status").textContent="";});
