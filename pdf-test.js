@@ -55,11 +55,23 @@ $("convertBtn").onclick=async()=>{
    const last=Math.min(pdf.numPages,first+batchSize-1),batch=[];
    setStatus("Preparing pages "+first+"–"+last+" of "+pdf.numPages+"…",Math.round((first-1)/pdf.numPages*90));
    for(let n=first;n<=last;n++){
-    const page=await pdf.getPage(n),viewport=page.getViewport({scale:1.05}),canvas=document.createElement("canvas"),ctx=canvas.getContext("2d",{alpha:false});
-    canvas.width=viewport.width;canvas.height=viewport.height;await page.render({canvasContext:ctx,viewport}).promise;
-    const dataUrl=canvas.toDataURL("image/jpeg",0.58);pageImageMap.set(n,{page:n,image:dataUrl});batch.push({page:n,data:dataUrl});canvas.width=1;canvas.height=1;
+    const page=await pdf.getPage(n);
+    const textContent=await page.getTextContent();
+    const pageText=clean(textContent.items.map(item=>item.str||"").join(" "));
+    const visualHint=/graph|chart|table|caselet|data set|following data|pie|bar diagram|line graph|arrangement|seating|floor|box|month|year|production|sales|students|employees|machines|schedule/i.test(pageText);
+    const needsImage=pageText.length<100 || visualHint;
+    let dataUrl=null;
+    if(needsImage){
+     const viewport=page.getViewport({scale:1.15}),canvas=document.createElement("canvas"),ctx=canvas.getContext("2d",{alpha:false});
+     canvas.width=viewport.width;canvas.height=viewport.height;
+     await page.render({canvasContext:ctx,viewport}).promise;
+     dataUrl=canvas.toDataURL("image/jpeg",0.62);
+     pageImageMap.set(n,{page:n,image:dataUrl});
+     canvas.width=1;canvas.height=1;
+    }
+    batch.push({page:n,text:pageText,data:dataUrl});
    }
-   setStatus("Gemini is understanding pages "+first+"–"+last+" of "+pdf.numPages+"…",Math.round(last/pdf.numPages*90));
+   setStatus("Extracting question text from pages "+first+"–"+last+"…",Math.round(last/pdf.numPages*90));
    const response=await fetch(GEMINI_WORKER_URL,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({pages:batch,previousContext})});
    const payload=await response.json().catch(()=>({error:"The Worker returned an unreadable response."}));
    if(!response.ok)throw new Error(payload.error||("Gemini request failed ("+response.status+")."));
@@ -69,7 +81,7 @@ $("convertBtn").onclick=async()=>{
     const pageNo=Number(item.source_page)||first,setPages=(Array.isArray(item.set_pages)?item.set_pages:[]).map(Number).filter(n=>Number.isFinite(n)&&n>0);
     const optionList=Array.isArray(item.options)?item.options.map((o,i)=>({key:String(o.label||String.fromCharCode(65+i)).replace(/[.)]/g,"").trim().toUpperCase(),text:String(o.text||"").trim()})).filter(o=>o.text):[];
     const directions=String(item.set_directions||"").trim(),group=String(item.set_id||"").trim();
-    questions.push({number:questions.length+1,text:String(item.question_text||"").trim(),options:optionList,context:directions,setId:group?("batch"+first+"-"+group):null,contextPages:setPages.map(n=>pageImageMap.get(n)).filter(Boolean),sourcePages:pageImageMap.has(pageNo)?[pageImageMap.get(pageNo)]:[],sourcePageNo:pageNo,answer:item.answer?String(item.answer).trim().toUpperCase():null,explanation:item.explanation?String(item.explanation):null,questionType:String(item.question_type||"")});
+    questions.push({number:questions.length+1,text:String(item.question_text||"").trim(),options:optionList,context:directions,setId:group?("batch"+first+"-"+group):null,contextPages:setPages.map(n=>pageImageMap.get(n)).filter(Boolean),sourcePages:[],sourcePageNo:pageNo,answer:item.answer?String(item.answer).trim().toUpperCase():null,explanation:item.explanation?String(item.explanation):null,questionType:String(item.question_type||"")});
    }
    total+=payload.questions.length;if(total>500)throw new Error("More than 500 questions were detected. Please split this PDF into smaller papers.");
   }
@@ -110,8 +122,7 @@ function renderTest(){
  const headingEl=document.getElementById("contextSetHeading");
  if(headingEl)headingEl.textContent=heading;
  if(!q.contextPages||!q.contextPages.length){$("contextVisuals").innerHTML="";}
- const refs=(q.sourcePages||[]).filter(p=>!(q.contextPages||[]).some(c=>c.page===p.page));
- $("sourcePages").innerHTML=refs.length?'<details><summary>View original question page reference</summary>'+refs.map(p=>'<div class="pdf-muted">Original PDF · page '+p.page+'</div><img class="pdf-source" alt="Original PDF question page '+p.page+'" src="'+p.image+'">').join("")+'</details>':'';
+ $("sourcePages").innerHTML="";
  $("options").innerHTML=q.options.length?q.options.map(o=>'<label class="pdf-option"><input type="radio" name="pdf-answer" value="'+esc(o.key)+'" '+(answers[current]===o.key?"checked":"")+'> <b>'+esc(o.key)+'.</b> '+esc(o.text)+'</label>').join(""):'<p class="pdf-muted">No MCQ options were confidently detected. Use the optional original page reference to read the full question.</p>';
  $("options").querySelectorAll("input").forEach(el=>el.onchange=()=>{answers[current]=el.value;renderPalette();});
  $("markBtn").textContent=marked[current]?"Unmark review":"Mark for review";renderPalette();renderTimer();
