@@ -81,13 +81,14 @@ $("convertBtn").onclick=async()=>{
  }catch(e){console.error(e);setStatus("PDF conversion failed: "+(e.message||"Unknown error")+". You can retry; your PDF has not been saved by ScoreFree.");$("convertBtn").disabled=false;}
 };
 function renderReview(){
- $("reviewList").innerHTML=questions.map((q,i)=>'<div class="editq"><b>Question '+(i+1)+' · page '+(q.sourcePageNo||"?")+'</b><textarea data-q="'+i+'" class="qedit">'+esc(q.text)+'</textarea><div class="pdf-muted">Options detected: '+q.options.length+'. Shared directions are preserved from the PDF page reference.</div><label>Answer key (optional: A, B, C, D or E)<input type="text" maxlength="1" data-a="'+i+'" value="'+(q.answer||"")+'"></label></div>').join("");
+ $("reviewList").innerHTML=questions.map((q,i)=>'<div class="editq"><b>Question '+(i+1)+' · '+esc(q.questionType||"Question")+' · page '+(q.sourcePageNo||"?")+'</b><textarea data-q="'+i+'" class="qedit">'+esc(q.text)+'</textarea><div class="pdf-muted">'+q.options.length+' options · '+(q.context?"Shared directions: "+esc(q.context.slice(0,160)):"No shared directions detected")+'</div>'+q.options.map((o,k)=>'<label>Option '+esc(o.key)+'<input type="text" data-opt-q="'+i+'" data-opt="'+k+'" value="'+esc(o.text)+'"></label>').join("")+'<label>Answer key (optional)<input type="text" maxlength="1" data-a="'+i+'" value="'+(q.answer||"")+'"></label></div>').join("");
 }
 function esc(s){return String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
 $("backBtn").onclick=()=>{hide("reviewPanel");show("uploadPanel");};
 $("startBtn").onclick=()=>{
  document.querySelectorAll(".qedit").forEach(el=>questions[+el.dataset.q].text=el.value);
  document.querySelectorAll("[data-a]").forEach(el=>questions[+el.dataset.a].answer=el.value.trim().toUpperCase()||null);
+ document.querySelectorAll("[data-opt-q]").forEach(el=>{const q=questions[+el.dataset.optQ];if(q&&q.options[+el.dataset.opt])q.options[+el.dataset.opt].text=el.value;});
  current=0;seconds=estimateTime(questions)*60;hide("reviewPanel");show("testPanel");renderTest();clearInterval(tick);tick=setInterval(()=>{seconds--;renderTimer();if(seconds<=0)submit();},1000);
 };
 function renderTimer(){const m=Math.floor(seconds/60),s=seconds%60;$("timer").textContent=String(m).padStart(2,"0")+":"+String(s).padStart(2,"0");}
