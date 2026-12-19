@@ -84,8 +84,8 @@ $("startBtn").onclick=()=>{
 function renderTimer(){const m=Math.floor(seconds/60),s=seconds%60;$("timer").textContent=String(m).padStart(2,"0")+":"+String(s).padStart(2,"0");}
 function getSetHeading(q){
  const source=(q.context||"");
- const range=source.match(/(?:directions?|comprehension|questions?)\\s*\\(?\\s*(?:que(?:stion)?\\s*no\\.?\\s*)?(\\d+)\\s*[-–to]+\\s*(\\d+)\\s*\\)?/i)
-  || source.match(/(?:que(?:stion)?\\s*no\\.?|q\\.)\\s*(\\d+)\\s*[-–to]+\\s*(\\d+)/i);
+ const range=source.match(/(?:directions?|comprehension|questions?)\s*\(?\s*(?:que(?:stion)?\s*no\.?\s*)?(\d+)\s*[-–to]+\s*(\d+)\s*\)?/i)
+  || source.match(/(?:que(?:stion)?\s*no\.?|q\.)\s*(\d+)\s*[-–to]+\s*(\d+)/i);
  if(range)return "Comprehension: (Que No. "+range[1]+" - "+range[2]+")";
  return q.context?"Comprehension / Directions":"Question";
 }
