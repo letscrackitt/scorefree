@@ -31,7 +31,7 @@ $("convertBtn").onclick=async()=>{
    setStatus("Reading page "+i+" of "+pdf.numPages+"…",Math.round(i/pdf.numPages*85));
    const page=await pdf.getPage(i),vp=page.getViewport({scale:1.15}),canvas=document.createElement("canvas"),ctx=canvas.getContext("2d");
    canvas.width=vp.width;canvas.height=vp.height;await page.render({canvasContext:ctx,viewport:vp}).promise;
-   const pageImage=canvas.toDataURL("image/jpeg",.72),tc=await page.getTextContent(),txt=tc.items.map(x=>x.str).join(" ");
+   const pageImage=canvas.toDataURL("image/jpeg",.72),tc=await page.getTextContent(),rows=[];for(const item of tc.items){if(!item.str||!item.str.trim())continue;const y=Math.round(item.transform[5]/3)*3;let row=rows.find(v=>Math.abs(v.y-y)<=3);if(!row){row={y,parts:[]};rows.push(row);}row.parts.push({x:item.transform[4],s:item.str});}const txt=rows.sort((a,b)=>b.y-a.y).map(row=>row.parts.sort((a,b)=>a.x-b.x).map(v=>v.s).join(" ")).join("\n");
    pageTexts.push({page:i,text:txt,image:pageImage});full+="\n"+txt;
   }
   let parsed=splitQuestions(clean(full));
