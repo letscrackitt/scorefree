@@ -2,6 +2,8 @@ import * as pdfjsLib from "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.10.38
 pdfjsLib.GlobalWorkerOptions.workerSrc = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/4.10.38/pdf.worker.min.mjs";
 const $=id=>document.getElementById(id);
 let questions=[],answers=[],marked=[],current=0,seconds=0,tick=null,pdfPages=[];
+const GEMINI_WORKER_URL = "PASTE_YOUR_CLOUDFLARE_WORKER_URL_HERE";
+let pageImageMap = new Map();
 const show=(id)=>$(id).classList.remove("pdf-hide"),hide=(id)=>$(id).classList.add("pdf-hide");
 $("pdfFile").addEventListener("change",()=>{$("convertBtn").disabled=!$("pdfFile").files.length;$("status").textContent="";});
 function setStatus(s,p){$("status").textContent=s;if(p!==undefined)$("progressBar").style.width=p+"%";}
@@ -44,32 +46,39 @@ function parsePageQuestions(pages){
 function estimateTime(qs){return Math.max(5,Math.ceil(qs.reduce((s,q)=>s+(q.options.length>=4?65:55)+(q.context?12:0)+(q.text.length>350?25:0),0)/60));}
 $("convertBtn").onclick=async()=>{
  const file=$("pdfFile").files[0];if(!file)return;
- $("convertBtn").disabled=true;setStatus("Opening PDF…",2);
+ if(GEMINI_WORKER_URL.includes("PASTE_YOUR_CLOUDFLARE")){setStatus("Gemini is ready in the code, but the Cloudflare Worker URL has not been connected yet. Follow GEMINI-WORKER-SETUP.md to deploy it, then add its URL to pdf-test.js.");return;}
+ $("convertBtn").disabled=true;pageImageMap=new Map();questions=[];
  try{
-  const data=new Uint8Array(await file.arrayBuffer()),pdf=await pdfjsLib.getDocument({data}).promise;let full="",pageTexts=[];
-  for(let i=1;i<=pdf.numPages;i++){
-   setStatus("Reading page "+i+" of "+pdf.numPages+"…",Math.round(i/pdf.numPages*85));
-   const page=await pdf.getPage(i),vp=page.getViewport({scale:1.15}),canvas=document.createElement("canvas"),ctx=canvas.getContext("2d");
-   canvas.width=vp.width;canvas.height=vp.height;await page.render({canvasContext:ctx,viewport:vp}).promise;
-   const pageImage=canvas.toDataURL("image/jpeg",.72),tc=await page.getTextContent(),rows=[];for(const item of tc.items){if(!item.str||!item.str.trim())continue;const y=Math.round(item.transform[5]/3)*3;let row=rows.find(v=>Math.abs(v.y-y)<=3);if(!row){row={y,parts:[]};rows.push(row);}row.parts.push({x:item.transform[4],s:item.str});}const txt=rows.sort((a,b)=>b.y-a.y).map(row=>row.parts.sort((a,b)=>a.x-b.x).map(v=>v.s).join(" ")).join("\n");
-   pageTexts.push({page:i,text:txt,image:pageImage});full+="\n"+txt;
+  const data=new Uint8Array(await file.arrayBuffer()),pdf=await pdfjsLib.getDocument({data}).promise;
+  const batchSize=4;let previousContext="",total=0;
+  for(let first=1;first<=pdf.numPages;first+=batchSize){
+   const last=Math.min(pdf.numPages,first+batchSize-1),batch=[];
+   setStatus("Preparing pages "+first+"–"+last+" of "+pdf.numPages+"…",Math.round((first-1)/pdf.numPages*90));
+   for(let n=first;n<=last;n++){
+    const page=await pdf.getPage(n),viewport=page.getViewport({scale:1.05}),canvas=document.createElement("canvas"),ctx=canvas.getContext("2d",{alpha:false});
+    canvas.width=viewport.width;canvas.height=viewport.height;await page.render({canvasContext:ctx,viewport}).promise;
+    const dataUrl=canvas.toDataURL("image/jpeg",0.58);pageImageMap.set(n,{page:n,image:dataUrl});batch.push({page:n,data:dataUrl});canvas.width=1;canvas.height=1;
+   }
+   setStatus("Gemini is understanding pages "+first+"–"+last+" of "+pdf.numPages+"…",Math.round(last/pdf.numPages*90));
+   const response=await fetch(GEMINI_WORKER_URL,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({pages:batch,previousContext})});
+   const payload=await response.json().catch(()=>({error:"The Worker returned an unreadable response."}));
+   if(!response.ok)throw new Error(payload.error||("Gemini request failed ("+response.status+")."));
+   if(!Array.isArray(payload.questions))throw new Error("Gemini did not return a valid question list for pages "+first+"–"+last+".");
+   previousContext=String(payload.continuation_context||previousContext).slice(-5000);
+   for(const item of payload.questions){
+    const pageNo=Number(item.source_page)||first,setPages=(Array.isArray(item.set_pages)?item.set_pages:[]).map(Number).filter(n=>Number.isFinite(n)&&n>0);
+    const optionList=Array.isArray(item.options)?item.options.map((o,i)=>({key:String(o.label||String.fromCharCode(65+i)).replace(/[.)]/g,"").trim().toUpperCase(),text:String(o.text||"").trim()})).filter(o=>o.text):[];
+    const directions=String(item.set_directions||"").trim(),group=String(item.set_id||"").trim();
+    questions.push({number:questions.length+1,text:String(item.question_text||"").trim(),options:optionList,context:directions,setId:group?("batch"+first+"-"+group):null,contextPages:setPages.map(n=>pageImageMap.get(n)).filter(Boolean),sourcePages:pageImageMap.has(pageNo)?[pageImageMap.get(pageNo)]:[],sourcePageNo:pageNo,answer:item.answer?String(item.answer).trim().toUpperCase():null,explanation:item.explanation?String(item.explanation):null,questionType:String(item.question_type||"")});
+   }
+   total+=payload.questions.length;if(total>500)throw new Error("More than 500 questions were detected. Please split this PDF into smaller papers.");
   }
-  let parsed=splitQuestions(clean(full));
-  if(parsed.length<2){setStatus("This looks like a scanned PDF or the text layout is unusual. Starting OCR in your browser…",88);
-   try{const {createWorker}=await import("https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.esm.min.js");const worker=await createWorker("eng");full="";for(let i=0;i<pdfPages.length;i++){} 
-    for(let i=0;i<pageTexts.length;i++){setStatus("OCR page "+(i+1)+" of "+pdf.numPages+"…",88+Math.round((i+1)/pdf.numPages*10));const r=await worker.recognize(pageTexts[i].image);pageTexts[i].text=r.data.text;full+="\n"+r.data.text;}await worker.terminate();parsed=splitQuestions(clean(full));
-   }catch(e){console.error("OCR failed",e);setStatus("The in-browser OCR engine could not start: "+(e.message||"unknown error")+". Please reload and try again.");}
-  }
-  if(parsed.length<2){parsed=parsePageQuestions(pageTexts);}
-  if(!parsed.length){setStatus("OCR ran, but no MCQ option groups were detected. This PDF needs a layout-specific reader; the original file is not damaged.");$("convertBtn").disabled=false;return;}
-  // Keep original page references. Each detected question receives a page image in original order.
-  parsed.forEach((q,i)=>{if(q.sourcePages&&q.sourcePages.length)return;const needle=q.text.replace(/\s+/g," ").trim().slice(0,Math.min(24,q.text.length));const hit=pageTexts.find(p=>p.text.replace(/\s+/g," ").includes(needle));const pageIndex=hit?pageTexts.indexOf(hit):Math.min(i,pageTexts.length-1);q.sourcePageNo=pageTexts[pageIndex].page;q.sourcePages=pageTexts.slice(Math.max(0,pageIndex-1),pageIndex+1);});
-  // Carry shared DI/puzzle directions forward until another explicit directions block appears.
-  let shared="";for(const q of parsed){if(/directions?|study the following|read the following|following table|following graph|following data|following arrangement|following information/i.test(q.context+" "+q.text.slice(0,180))&&q.context.length>15)shared=q.context;if(!q.context&&shared)q.context=shared;}
-  questions=parsed;answers=questions.map(()=>null);marked=questions.map(()=>false);
-  $("detectedCount").textContent=questions.length+" questions detected · estimated time "+estimateTime(questions)+" minutes";
-  renderReview();hide("uploadPanel");show("reviewPanel");setStatus("Done",100);
- }catch(e){console.error(e);setStatus("Could not read this PDF. Please try another file.");$("convertBtn").disabled=false;}
+  questions=questions.filter(q=>q.text&&q.text.length>2);
+  if(!questions.length)throw new Error("Gemini could read the pages but could not identify any actual questions. Try a clearer PDF or split it into smaller sections.");
+  answers=questions.map(()=>null);marked=questions.map(()=>false);
+  $("detectedCount").textContent=questions.length+" questions detected · estimated time "+estimateTime(questions)+" minutes · Gemini AI extraction";
+  renderReview();hide("uploadPanel");show("reviewPanel");setStatus("Done — review the extracted questions and set groupings before starting.",100);
+ }catch(e){console.error(e);setStatus("PDF conversion failed: "+(e.message||"Unknown error")+". You can retry; your PDF has not been saved by ScoreFree.");$("convertBtn").disabled=false;}
 };
 function renderReview(){
  $("reviewList").innerHTML=questions.map((q,i)=>'<div class="editq"><b>Question '+(i+1)+' · page '+(q.sourcePageNo||"?")+'</b><textarea data-q="'+i+'" class="qedit">'+esc(q.text)+'</textarea><div class="pdf-muted">Options detected: '+q.options.length+'. Shared directions are preserved from the PDF page reference.</div><label>Answer key (optional: A, B, C, D or E)<input type="text" maxlength="1" data-a="'+i+'" value="'+(q.answer||"")+'"></label></div>').join("");
