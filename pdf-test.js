@@ -69,7 +69,7 @@ $("convertBtn").onclick=async()=>{
   let pdf;
   try{pdf=await pdfjsLib.getDocument({data}).promise;}
   catch(pdfError){throw new Error("ScoreFree could not read this PDF. It may be password-protected, damaged, or unsupported. "+(pdfError.message||""));}
-  const batchSize=6;let previousContext="",total=0;
+  const batchSize=4;let previousContext="",total=0;
   for(let first=1;first<=pdf.numPages;first+=batchSize){
    const last=Math.min(pdf.numPages,first+batchSize-1),batch=[];
    setStatus("Preparing pages "+first+"–"+last+" of "+pdf.numPages+"…",Math.round((first-1)/pdf.numPages*90));
