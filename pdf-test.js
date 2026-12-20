@@ -36,6 +36,27 @@ function splitQuestions(text){
  if(currentQ)out.push(currentQ);
  return out;
 }
+function extractLocalQuestions(page){
+ const raw=clean(page.text||"");
+ if(!raw||raw.length<40)return null;
+ // Keep charts, tables, caselets, puzzles and scanned/ambiguous pages on the AI path.
+ if(/graph|chart|table|caselet|data set|following data|pie|bar diagram|line graph|arrangement|seating|floor|box|month|year|production|sales|students|employees|machines|schedule|figure|diagram|below data|given data|directions|study the following|read the following|information is given/i.test(raw))return null;
+ const parsed=splitQuestions(raw);
+ if(!parsed.length)return null;
+ // Local extraction is used only when every detected question has a clear stem and at least three separate options.
+ if(parsed.some(q=>q.text.trim().length<12||q.options.length<3||q.options.length>5))return null;
+ if(parsed.some(q=>q.context&&q.context.trim().length>0))return null;
+ return parsed.map(q=>({
+  number:q.number,
+  text:q.text.trim(),
+  options:q.options.map(o=>({key:o.key,text:o.text.trim()})),
+  context:"",
+  sourcePageNo:page.page,
+  answer:null,
+  explanation:null,
+  questionType:"Locally extracted"
+ }));
+}
 function parsePageQuestions(pages){
  const out=[];let sharedPages=[],sharedText="";
  const option=/^\s*\(?\s*([A-E])\s*\)?\s*[.)]?\s+(.+)$/gim;
@@ -127,11 +148,20 @@ $("convertBtn").onclick=async()=>{
   const visualPages=allPages.filter(p=>p.data).length;
   if(!readablePages&&!visualPages)throw new Error("PDF opened ("+pdf.numPages+" pages), but every page was blank or could not be rendered. This file may contain unsupported or damaged page content. Please try exporting it again as a standard PDF.");
   if(!readablePages&&visualPages)setStatus("This appears to be a scanned PDF. AI will read the rendered page images; this may take longer.",35);
-  // Split into small requests accepted by the deployed Worker. Each request receives nearby preceding text as context.
+  // Extract clearly numbered text-only MCQs locally. Send only ambiguous, visual or scanned pages to Gemini.
+  const localQuestions=[],aiPages=[];
+  for(const page of allPages){
+   const local=extractLocalQuestions(page);
+   if(local)localQuestions.push(...local);
+   else aiPages.push(page);
+  }
+  setStatus("Local extraction found "+localQuestions.length+" clear text questions; "+aiPages.length+" pages need AI analysis.",35);
+  // Batch only pages that could not be safely parsed locally.
   const batches=[];
-  for(let i=0;i<allPages.length;i+=batchSize){
-   const batch=allPages.slice(i,i+batchSize);
-   const prior=allPages.slice(Math.max(0,i-3),i).map(p=>"PDF PAGE "+p.page+":\n"+(p.text||"[No selectable text]")).join("\n\n").slice(-8000);
+  for(let i=0;i<aiPages.length;i+=batchSize){
+   const batch=aiPages.slice(i,i+batchSize);
+   const originalIndex=allPages.findIndex(p=>p.page===batch[0].page);
+   const prior=allPages.slice(Math.max(0,originalIndex-3),originalIndex).map(p=>"PDF PAGE "+p.page+":\n"+(p.text||"[No selectable text]")).join("\n\n").slice(-8000);
    batches.push({pages:batch,previousContext:prior||"No earlier pages.",first:batch[0].page,last:batch[batch.length-1].page});
   }
   const results=new Array(batches.length);
@@ -142,7 +172,9 @@ $("convertBtn").onclick=async()=>{
    results[index]=await requestBatch(b.pages,b.previousContext,"pages "+b.first+"–"+b.last);
    setStatus("AI extracted batch "+(index+1)+" of "+batches.length+".",35+Math.round((index+1)/batches.length*60));
   }
-  const extracted=[];
+  const extracted=localQuestions.map(q=>({
+   number:0,text:q.text,options:q.options,context:q.context,setId:null,contextPages:[],setPageNumbers:[],sourcePages:[],sourcePageNo:q.sourcePageNo,answer:null,explanation:null,questionType:q.questionType
+  }));
   for(let i=0;i<results.length;i++){
    const batch=batches[i],payload=results[i];
    for(const item of payload.questions){
