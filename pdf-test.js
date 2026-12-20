@@ -95,7 +95,7 @@ $("convertBtn").onclick=async()=>{
   let pdf;
   try{pdf=await pdfjsLib.getDocument({data}).promise;}
   catch(pdfError){throw new Error("ScoreFree could not read this PDF. It may be password-protected, damaged, or unsupported. "+(pdfError.message||""));}
-  const batchSize=4,concurrency=3,allPages=[];
+  const batchSize=3,concurrency=2,allPages=[];
   // First pass: extract all selectable text locally and render only pages likely to contain visuals/scans.
   for(let n=1;n<=pdf.numPages;n++){
    const page=await pdf.getPage(n);
