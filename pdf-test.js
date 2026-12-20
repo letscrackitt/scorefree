@@ -58,28 +58,36 @@ function parsePageQuestions(pages){
 }
 function estimateTime(qs){return Math.max(5,Math.ceil(qs.reduce((s,q)=>s+(q.options.length>=4?65:55)+(q.context?12:0)+(q.text.length>350?25:0),0)/60));}
 async function requestBatch(batch, previousContext, batchLabel){
- const maxAttempts=3;
+ const maxAttempts=4;
  for(let attempt=1;attempt<=maxAttempts;attempt++){
   let response;
   try{
    response=await fetch(GEMINI_WORKER_URL,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({pages:batch,previousContext})});
   }catch(networkError){
-   if(attempt===maxAttempts)throw new Error("Could not reach the ScoreFree AI service. Check your internet connection or Worker deployment. "+(networkError.message||""));
-   await new Promise(resolve=>setTimeout(resolve,700*attempt));
+   if(attempt===maxAttempts)throw new Error("Could not reach ScoreFree's AI service after several attempts. "+(networkError.message||""));
+   const wait=Math.min(15000,2000*Math.pow(2,attempt-1));
+   setStatus("Connection interrupted. Retrying "+batchLabel+" in "+Math.ceil(wait/1000)+" seconds…");
+   await new Promise(resolve=>setTimeout(resolve,wait));
    continue;
   }
   const payload=await response.json().catch(()=>({error:"The AI service returned an unreadable response."}));
   if(response.ok){
-   if(!Array.isArray(payload.questions))throw new Error("The AI service did not return a valid question list for "+batchLabel+".");
+   if(!Array.isArray(payload.questions))throw new Error("The AI service returned an invalid question list for "+batchLabel+".");
    return payload;
   }
+  const detail=String(payload.error||"");
+  const quotaExhausted=/per.day|daily quota|requests per day|limit: 0|billing|spend cap|prepay|quota exceeded/i.test(detail);
+  if(response.status===429&&quotaExhausted){
+   throw new Error("Google Gemini's project quota or billing limit has been reached. Waiting will not fix a daily quota or billing limit. Check the project's Usage and Rate Limits in Google AI Studio. Details: "+detail);
+  }
   if((response.status===429||response.status===503||response.status>=500)&&attempt<maxAttempts){
-   const wait=Math.min(6000,1200*Math.pow(2,attempt-1));
-   setStatus("AI service is busy. Retrying "+batchLabel+" in "+Math.ceil(wait/1000)+" seconds…");
+   const retryMatch=detail.match(/retry(?:\s+in)?\s*([0-9.]+)\s*s/i);
+   const wait=retryMatch?Math.min(60000,Math.max(3000,Math.ceil(Number(retryMatch[1])*1000))):Math.min(30000,3000*Math.pow(2,attempt-1));
+   setStatus("Google AI is temporarily busy. Waiting "+Math.ceil(wait/1000)+" seconds before retrying "+batchLabel+"…");
    await new Promise(resolve=>setTimeout(resolve,wait));
    continue;
   }
-  throw new Error(payload.error||("Gemini request failed ("+response.status+") for "+batchLabel+"."));
+  throw new Error((detail||("Gemini request failed ("+response.status+")."))+" ["+batchLabel+"]");
  }
  throw new Error("Could not process "+batchLabel+".");
 }
@@ -95,7 +103,7 @@ $("convertBtn").onclick=async()=>{
   let pdf;
   try{pdf=await pdfjsLib.getDocument({data}).promise;}
   catch(pdfError){throw new Error("ScoreFree could not read this PDF. It may be password-protected, damaged, or unsupported. "+(pdfError.message||""));}
-  const batchSize=3,concurrency=2,allPages=[];
+  const batchSize=4,allPages=[];
   // First pass: extract all selectable text locally and render only pages likely to contain visuals/scans.
   for(let n=1;n<=pdf.numPages;n++){
    const page=await pdf.getPage(n);
@@ -113,31 +121,27 @@ $("convertBtn").onclick=async()=>{
     canvas.width=1;canvas.height=1;
    }
    allPages.push({page:n,text:pageText,data:dataUrl});
-   if(n%5===0||n===pdf.numPages)setStatus("Reading PDF locally: page "+n+" of "+pdf.numPages+"…",Math.round(n/pdf.numPages*35));
+   if(n%5===0||n===pdf.numPages)setStatus("Reading PDF locally: page "+n+" of "+pdf.numPages+"… ("+(pageText.length?"text extracted":"image/scan check")+")",Math.round(n/pdf.numPages*35));
   }
-  if(!allPages.some(p=>p.text.trim()||p.data))throw new Error("No readable text or page images were found in this PDF.");
+  const readablePages=allPages.filter(p=>p.text.trim()).length;
+  const visualPages=allPages.filter(p=>p.data).length;
+  if(!readablePages&&!visualPages)throw new Error("PDF opened ("+pdf.numPages+" pages), but every page was blank or could not be rendered. This file may contain unsupported or damaged page content. Please try exporting it again as a standard PDF.");
+  if(!readablePages&&visualPages)setStatus("This appears to be a scanned PDF. AI will read the rendered page images; this may take longer.",35);
   // Split into small requests accepted by the deployed Worker. Each request receives nearby preceding text as context.
   const batches=[];
-  for(let i=0;i<allPages.length;i+=Math.max(1,batchSize-1)){
+  for(let i=0;i<allPages.length;i+=batchSize){
    const batch=allPages.slice(i,i+batchSize);
-   const prior=allPages.slice(Math.max(0,i-2),i).map(p=>"PDF PAGE "+p.page+":\n"+(p.text||"[No selectable text]")).join("\n\n").slice(-8000);
+   const prior=allPages.slice(Math.max(0,i-3),i).map(p=>"PDF PAGE "+p.page+":\n"+(p.text||"[No selectable text]")).join("\n\n").slice(-8000);
    batches.push({pages:batch,previousContext:prior||"No earlier pages.",first:batch[0].page,last:batch[batch.length-1].page});
   }
   const results=new Array(batches.length);
-  let nextIndex=0,completed=0;
-  async function runner(){
-   while(true){
-    const index=nextIndex++;
-    if(index>=batches.length)return;
-    const b=batches[index];
-    const payload=await requestBatch(b.pages,b.previousContext,"pages "+b.first+"–"+b.last);
-    results[index]=payload;
-    completed++;
-    setStatus("AI extracting questions: "+completed+" of "+batches.length+" batches completed…",35+Math.round(completed/batches.length*60));
-   }
+  // Send one request at a time. This protects low-tier API projects from self-inflicted RPM spikes.
+  for(let index=0;index<batches.length;index++){
+   const b=batches[index];
+   setStatus("AI extracting questions: batch "+(index+1)+" of "+batches.length+" (pages "+b.first+"–"+b.last+")…",35+Math.round(index/batches.length*60));
+   results[index]=await requestBatch(b.pages,b.previousContext,"pages "+b.first+"–"+b.last);
+   setStatus("AI extracted batch "+(index+1)+" of "+batches.length+".",35+Math.round((index+1)/batches.length*60));
   }
-  // Limit concurrency to avoid overwhelming the free API quota; retry temporary 429/503 errors.
-  await Promise.all(Array.from({length:Math.min(concurrency,batches.length)},()=>runner()));
   const extracted=[];
   for(let i=0;i<results.length;i++){
    const batch=batches[i],payload=results[i];
