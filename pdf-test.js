@@ -83,7 +83,7 @@ async function requestBatch(batch, previousContext, batchLabel){
   if((response.status===429||response.status===503||response.status>=500)&&attempt<maxAttempts){
    const retryMatch=detail.match(/retry(?:\s+in)?\s*([0-9.]+)\s*s/i);
    const wait=retryMatch?Math.min(60000,Math.max(3000,Math.ceil(Number(retryMatch[1])*1000))):Math.min(30000,3000*Math.pow(2,attempt-1));
-   setStatus("Google AI is temporarily busy. Waiting "+Math.ceil(wait/1000)+" seconds before retrying "+batchLabel+"…");
+   setStatus("Google AI returned HTTP "+response.status+" for "+batchLabel+". Details: "+detail+" Retrying in "+Math.ceil(wait/1000)+" seconds…");
    await new Promise(resolve=>setTimeout(resolve,wait));
    continue;
   }
