@@ -112,7 +112,7 @@ $("convertBtn").onclick=async()=>{
   hide("uploadPanel");show("testPanel");renderTest();
   clearInterval(tick);tick=setInterval(()=>{seconds--;renderTimer();if(seconds<=0)submit();},1000);
   setStatus("Test created: "+questions.length+" questions · estimated time "+estimateTime(questions)+" minutes.",100);
- }catch(e){console.error(e);setStatus("PDF conversion failed: "+(e.message||"Unknown error")+". You can retry; your PDF has not been saved by ScoreFree.");$("convertBtn").disabled=false;}
+ }catch(e){console.error(e);setStatus("Could not create test: "+(e.message||"Unknown error")+". You can retry; your PDF has not been saved by ScoreFree.");$("convertBtn").disabled=false;}
 };
 function renderReview(){
  $("reviewList").innerHTML=questions.map((q,i)=>'<div class="editq"><b>Question '+(i+1)+' · '+esc(q.questionType||"Question")+' · page '+(q.sourcePageNo||"?")+'</b><textarea data-q="'+i+'" class="qedit">'+esc(q.text)+'</textarea><div class="pdf-muted">'+q.options.length+' options · '+(q.context?"Shared directions: "+esc(q.context.slice(0,160)):"No shared directions detected")+'</div>'+q.options.map((o,k)=>'<label>Option '+esc(o.key)+'<input type="text" data-opt-q="'+i+'" data-opt="'+k+'" value="'+esc(o.text)+'"></label>').join("")+'<label>Answer key (optional)<input type="text" maxlength="1" data-a="'+i+'" value="'+(q.answer||"")+'"></label></div>').join("");
