@@ -98,7 +98,8 @@ $("convertBtn").onclick=async()=>{
    }
    total+=payload.questions.length;if(total>500)throw new Error("More than 500 questions were detected. Please split this PDF into smaller papers.");
   }
-  questions=questions.filter(q=>q.text&&q.text.length>2);\n  questions.forEach(q=>{q.contextPages=(q.setPageNumbers||[]).map(n=>pageImageMap.get(n)).filter(Boolean);});
+  questions=questions.filter(q=>q.text&&q.text.length>2);
+  questions.forEach(q=>{q.contextPages=(q.setPageNumbers||[]).map(n=>pageImageMap.get(n)).filter(Boolean);});
   if(!questions.length)throw new Error("Gemini could read the pages but could not identify any actual questions. Try a clearer PDF or split it into smaller sections.");
   answers=questions.map(()=>null);marked=questions.map(()=>false);
   $("detectedCount").textContent=questions.length+" questions detected · estimated time "+estimateTime(questions)+" minutes · Gemini AI extraction";
