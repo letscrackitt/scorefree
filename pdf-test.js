@@ -60,9 +60,15 @@ function estimateTime(qs){return Math.max(5,Math.ceil(qs.reduce((s,q)=>s+(q.opti
 $("convertBtn").onclick=async()=>{
  const file=$("pdfFile").files[0];if(!file)return;
  if(GEMINI_WORKER_URL.includes("PASTE_YOUR_CLOUDFLARE")){setStatus("Gemini is ready in the code, but the Cloudflare Worker URL has not been connected yet. Follow GEMINI-WORKER-SETUP.md to deploy it, then add its URL to pdf-test.js.");return;}
- $("convertBtn").disabled=true;pageImageMap=new Map();questions=[];
+ $("convertBtn").disabled=true;setStatus("Opening PDF…",2);pageImageMap=new Map();questions=[];
+  if(file.type!=="application/pdf"&&!file.name.toLowerCase().endsWith(".pdf"))throw new Error("Please choose a PDF file.");
+  if(file.size===0)throw new Error("The selected PDF is empty.");
+  if(file.size>25*1024*1024)throw new Error("This PDF is larger than 25 MB. Please split it into smaller files.");
  try{
-  const data=new Uint8Array(await file.arrayBuffer()),pdf=await pdfjsLib.getDocument({data}).promise;
+  const data=new Uint8Array(await file.arrayBuffer());
+  let pdf;
+  try{pdf=await pdfjsLib.getDocument({data}).promise;}
+  catch(pdfError){throw new Error("ScoreFree could not read this PDF. It may be password-protected, damaged, or unsupported. "+(pdfError.message||""));}
   const batchSize=6;let previousContext="",total=0;
   for(let first=1;first<=pdf.numPages;first+=batchSize){
    const last=Math.min(pdf.numPages,first+batchSize-1),batch=[];
@@ -102,21 +108,17 @@ $("convertBtn").onclick=async()=>{
   questions.forEach(q=>{q.contextPages=(q.setPageNumbers||[]).map(n=>pageImageMap.get(n)).filter(Boolean);});
   if(!questions.length)throw new Error("Gemini could read the pages but could not identify any actual questions. Try a clearer PDF or split it into smaller sections.");
   answers=questions.map(()=>null);marked=questions.map(()=>false);
-  $("detectedCount").textContent=questions.length+" questions detected · estimated time "+estimateTime(questions)+" minutes · Gemini AI extraction";
-  renderReview();hide("uploadPanel");show("reviewPanel");setStatus("Done — review the extracted questions and set groupings before starting.",100);
+  current=0;seconds=estimateTime(questions)*60;
+  hide("uploadPanel");show("testPanel");renderTest();
+  clearInterval(tick);tick=setInterval(()=>{seconds--;renderTimer();if(seconds<=0)submit();},1000);
+  setStatus("Test created: "+questions.length+" questions · estimated time "+estimateTime(questions)+" minutes.",100);
  }catch(e){console.error(e);setStatus("PDF conversion failed: "+(e.message||"Unknown error")+". You can retry; your PDF has not been saved by ScoreFree.");$("convertBtn").disabled=false;}
 };
 function renderReview(){
  $("reviewList").innerHTML=questions.map((q,i)=>'<div class="editq"><b>Question '+(i+1)+' · '+esc(q.questionType||"Question")+' · page '+(q.sourcePageNo||"?")+'</b><textarea data-q="'+i+'" class="qedit">'+esc(q.text)+'</textarea><div class="pdf-muted">'+q.options.length+' options · '+(q.context?"Shared directions: "+esc(q.context.slice(0,160)):"No shared directions detected")+'</div>'+q.options.map((o,k)=>'<label>Option '+esc(o.key)+'<input type="text" data-opt-q="'+i+'" data-opt="'+k+'" value="'+esc(o.text)+'"></label>').join("")+'<label>Answer key (optional)<input type="text" maxlength="1" data-a="'+i+'" value="'+(q.answer||"")+'"></label></div>').join("");
 }
 function esc(s){return String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
-$("backBtn").onclick=()=>{hide("reviewPanel");show("uploadPanel");};
-$("startBtn").onclick=()=>{
- document.querySelectorAll(".qedit").forEach(el=>questions[+el.dataset.q].text=el.value);
- document.querySelectorAll("[data-a]").forEach(el=>questions[+el.dataset.a].answer=el.value.trim().toUpperCase()||null);
- document.querySelectorAll("[data-opt-q]").forEach(el=>{const q=questions[+el.dataset.optQ];if(q&&q.options[+el.dataset.opt])q.options[+el.dataset.opt].text=el.value;});
- current=0;seconds=estimateTime(questions)*60;hide("reviewPanel");show("testPanel");renderTest();clearInterval(tick);tick=setInterval(()=>{seconds--;renderTimer();if(seconds<=0)submit();},1000);
-};
+
 function renderTimer(){const m=Math.floor(seconds/60),s=seconds%60;$("timer").textContent=String(m).padStart(2,"0")+":"+String(s).padStart(2,"0");}
 function getSetHeading(q){
  const source=(q.context||"");
