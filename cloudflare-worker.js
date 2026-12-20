@@ -87,7 +87,8 @@ export default {
       const result = await response.json();
       if (!response.ok) {
         const msg = result?.error?.message || "Gemini API request failed.";
-        return json({ error: msg, upstream_status: response.status }, response.status === 429 ? 429 : 502, cors);
+        const safeStatus = response.status >= 400 && response.status <= 599 ? response.status : 502;
+        return json({ error: msg, upstream_status: response.status }, safeStatus, cors);
       }
 
       const raw = result?.candidates?.[0]?.content?.parts?.map(p => p.text || "").join("") || "";
