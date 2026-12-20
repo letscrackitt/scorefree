@@ -118,7 +118,7 @@ $("convertBtn").onclick=async()=>{
   if(!allPages.some(p=>p.text.trim()||p.data))throw new Error("No readable text or page images were found in this PDF.");
   // Split into small requests accepted by the deployed Worker. Each request receives nearby preceding text as context.
   const batches=[];
-  for(let i=0;i<allPages.length;i+=batchSize){
+  for(let i=0;i<allPages.length;i+=Math.max(1,batchSize-1)){
    const batch=allPages.slice(i,i+batchSize);
    const prior=allPages.slice(Math.max(0,i-2),i).map(p=>"PDF PAGE "+p.page+":\n"+(p.text||"[No selectable text]")).join("\n\n").slice(-8000);
    batches.push({pages:batch,previousContext:prior||"No earlier pages.",first:batch[0].page,last:batch[batch.length-1].page});
@@ -140,7 +140,7 @@ $("convertBtn").onclick=async()=>{
   await Promise.all(Array.from({length:Math.min(concurrency,batches.length)},()=>runner()));
   const extracted=[];
   for(let i=0;i<results.length;i++){
-   const batch= batches[i],payload=results[i];
+   const batch=batches[i],payload=results[i];
    for(const item of payload.questions){
     const pageNo=Number(item.source_page)||batch.first;
     const setPages=(Array.isArray(item.set_pages)?item.set_pages:[]).map(Number).filter(n=>Number.isFinite(n)&&n>0);
@@ -149,9 +149,23 @@ $("convertBtn").onclick=async()=>{
     extracted.push({number:0,text:String(item.question_text||"").trim(),options:optionList,context:directions,setId:group?("page"+pageNo+"-"+group):null,contextPages:[],setPageNumbers:setPages,sourcePages:[],sourcePageNo:pageNo,answer:item.answer?String(item.answer).trim().toUpperCase():null,explanation:item.explanation?String(item.explanation):null,questionType:String(item.question_type||"")});
    }
   }
-  // Restore PDF order regardless of which parallel request finished first.
+  // Remove duplicate questions caused by the one-page overlap, retaining the richer extraction.
   extracted.sort((a,b)=>a.sourcePageNo-b.sourcePageNo);
-  questions=extracted.filter(q=>q.text&&q.text.length>2);
+  const unique=[];
+  const normalizeQuestion=t=>String(t||"").toLowerCase().replace(/[^a-z0-9]+/g," ").trim();
+  for(const q of extracted){
+   if(!q.text||q.text.length<=2)continue;
+   const signature=normalizeQuestion(q.text);
+   const existing=unique.find(x=>x.sourcePageNo===q.sourcePageNo&&normalizeQuestion(x.text)===signature);
+   if(!existing)unique.push(q);
+   else{
+    if(q.options.length>existing.options.length)existing.options=q.options;
+    if(q.context.length>existing.context.length)existing.context=q.context;
+    existing.setPageNumbers=[...new Set([...existing.setPageNumbers,...q.setPageNumbers])];
+    if(!existing.answer&&q.answer)existing.answer=q.answer;
+   }
+  }
+  questions=unique;
   questions.forEach((q,i)=>{q.number=i+1;q.contextPages=(q.setPageNumbers||[]).map(n=>pageImageMap.get(n)).filter(Boolean);});
   if(questions.length>500)throw new Error("More than 500 questions were detected. Please split this PDF into smaller papers.");
   if(!questions.length)throw new Error("Gemini could read the pages but could not identify any actual questions. Try a clearer PDF or split it into smaller sections.");
