@@ -112,104 +112,58 @@ async function requestBatch(batch, previousContext, batchLabel){
  }
  throw new Error("Could not process "+batchLabel+".");
 }
+function looksLikeSharedPage(text){
+ return /directions?|instructions?|read the following|study the following|following table|following graph|following chart|data interpretation|caselet|passage|paragraph|arrangement|seating|floor|box|schedule|pie chart|bar graph|line graph|table below|given data/i.test(text||"");
+}
+function findQuestionStarts(text){
+ const lines=String(text||"").split(/\n/), found=[];
+ const re=/^\s*(?:Q(?:uestion)?\s*)?(\d{1,3})[.)]\s+(.{3,})\s*$/i;
+ for(let i=0;i<lines.length;i++){const m=lines[i].match(re);if(m&&Number(m[1])>=1&&Number(m[1])<=200)found.push({line:i,number:Number(m[1])});}
+ if(found.length>1){let sequential=0;for(let i=1;i<found.length;i++)if(found[i].number===found[i-1].number+1)sequential++;if(!sequential)return [];}
+ return found;
+}
+function buildImageQuestions(pages){
+ const output=[];let activeDirections=[];let activeSet=0;
+ const blankOptions=["A","B","C","D","E"].map(key=>({key,text:""}));
+ for(const page of pages){
+  const starts=findQuestionStarts(page.text),shared=looksLikeSharedPage(page.text),ref=page.imageRef;
+  if(!starts.length){
+   if(shared&&ref){activeSet++;activeDirections=[ref];}
+   else if((page.text||"").trim().length>30||ref){output.push({text:"See the original PDF page.",options:blankOptions,context:"",setId:null,contextPages:activeDirections.slice(),setPageNumbers:[],sourcePageNo:page.page,questionImage:ref,answer:null,questionType:"PDF image"});}
+   continue;
+  }
+  if(shared&&ref&&!activeDirections.some(p=>p.page===page.page)){activeSet++;activeDirections=[ref];}
+  for(const start of starts){output.push({text:"See the original PDF page.",options:blankOptions,context:activeDirections.length?"Shared directions / set material — refer to the image(s) on the left.":"",setId:activeDirections.length?"set-"+activeSet:null,contextPages:activeDirections.slice(),setPageNumbers:[],sourcePageNo:page.page,questionImage:ref,answer:null,questionType:"PDF image"});}
+ }
+ return output;
+}
 $("convertBtn").onclick=async()=>{
  const file=$("pdfFile").files[0];if(!file)return;
  $("convertBtn").disabled=true;setStatus("Opening PDF…",1);pageImageMap=new Map();questions=[];
  try{
-  if(GEMINI_WORKER_URL.includes("PASTE_YOUR_CLOUDFLARE"))throw new Error("The ScoreFree AI service has not been connected yet.");
   if(file.type!=="application/pdf"&&!file.name.toLowerCase().endsWith(".pdf"))throw new Error("Please choose a PDF file.");
   if(file.size===0)throw new Error("The selected PDF is empty.");
   if(file.size>25*1024*1024)throw new Error("This PDF is larger than 25 MB. Please split it into smaller files.");
-  const data=new Uint8Array(await file.arrayBuffer());
-  let pdf;
-  try{pdf=await pdfjsLib.getDocument({data}).promise;}
-  catch(pdfError){throw new Error("ScoreFree could not read this PDF. It may be password-protected, damaged, or unsupported. "+(pdfError.message||""));}
-  const batchSize=6,allPages=[];
-  // First pass: extract all selectable text locally and render only pages likely to contain visuals/scans.
+  const data=new Uint8Array(await file.arrayBuffer());let pdf;
+  try{pdf=await pdfjsLib.getDocument({data}).promise;}catch(e){throw new Error("ScoreFree could not read this PDF. "+(e.message||""));}
+  const allPages=[];
   for(let n=1;n<=pdf.numPages;n++){
-   const page=await pdf.getPage(n);
-   const textContent=await page.getTextContent();
-   const pageText=extractPageText(textContent.items);
-   const visualHint=/graph|chart|table|caselet|data set|following data|pie|bar diagram|line graph|arrangement|seating|floor|box|month|year|production|sales|students|employees|machines|schedule|figure|diagram|below data|given data/i.test(pageText);
-   const needsImage=pageText.length<100||visualHint;
-   let dataUrl=null;
-   if(needsImage){
-    const viewport=page.getViewport({scale:1.1}),canvas=document.createElement("canvas"),ctx=canvas.getContext("2d",{alpha:false});
-    canvas.width=viewport.width;canvas.height=viewport.height;
-    await page.render({canvasContext:ctx,viewport}).promise;
-    dataUrl=canvas.toDataURL("image/jpeg",0.58);
-    pageImageMap.set(n,{page:n,image:dataUrl});
-    canvas.width=1;canvas.height=1;
-   }
-   allPages.push({page:n,text:pageText,data:dataUrl});
-   if(n%5===0||n===pdf.numPages)setStatus("Reading PDF locally: page "+n+" of "+pdf.numPages+"… ("+(pageText.length?"text extracted":"image/scan check")+")",Math.round(n/pdf.numPages*35));
+   const page=await pdf.getPage(n),content=await page.getTextContent(),pageText=extractPageText(content.items);
+   const viewport=page.getViewport({scale:1.35}),canvas=document.createElement("canvas"),ctx=canvas.getContext("2d",{alpha:false});
+   canvas.width=viewport.width;canvas.height=viewport.height;await page.render({canvasContext:ctx,viewport}).promise;
+   const imageRef={page:n,image:canvas.toDataURL("image/jpeg",0.78)};pageImageMap.set(n,imageRef);
+   allPages.push({page:n,text:pageText,imageRef});canvas.width=1;canvas.height=1;
+   if(n%3===0||n===pdf.numPages)setStatus("Preparing original PDF page images: "+n+" of "+pdf.numPages+"…",Math.round(n/pdf.numPages*75));
   }
-  const readablePages=allPages.filter(p=>p.text.trim()).length;
-  const visualPages=allPages.filter(p=>p.data).length;
-  if(!readablePages&&!visualPages)throw new Error("PDF opened ("+pdf.numPages+" pages), but every page was blank or could not be rendered. This file may contain unsupported or damaged page content. Please try exporting it again as a standard PDF.");
-  if(!readablePages&&visualPages)setStatus("This appears to be a scanned PDF. Cloudflare AI will read the rendered page images; this may take longer.",35);
-  // Extract clearly numbered text-only MCQs locally. Send only ambiguous, visual or scanned pages to Cloudflare Workers AI.
-  const localQuestions=[],aiPages=[];
-  for(const page of allPages){
-   const local=extractLocalQuestions(page);
-   if(local)localQuestions.push(...local);
-   else aiPages.push(page);
-  }
-  setStatus("Local extraction found "+localQuestions.length+" clear text questions; "+aiPages.length+" pages need AI analysis.",35);
-  // Batch only pages that could not be safely parsed locally.
-  const batches=[];
-  for(let i=0;i<aiPages.length;i+=batchSize){
-   const batch=aiPages.slice(i,i+batchSize);
-   const originalIndex=allPages.findIndex(p=>p.page===batch[0].page);
-   const prior=allPages.slice(Math.max(0,originalIndex-3),originalIndex).map(p=>"PDF PAGE "+p.page+":\n"+(p.text||"[No selectable text]")).join("\n\n").slice(-8000);
-   batches.push({pages:batch,previousContext:prior||"No earlier pages.",first:batch[0].page,last:batch[batch.length-1].page});
-  }
-  const results=new Array(batches.length);
-  // Send one request at a time. This protects low-tier API projects from self-inflicted RPM spikes.
-  for(let index=0;index<batches.length;index++){
-   const b=batches[index];
-   setStatus("AI extracting questions: batch "+(index+1)+" of "+batches.length+" (pages "+b.first+"–"+b.last+")…",35+Math.round(index/batches.length*60));
-   results[index]=await requestBatch(b.pages,b.previousContext,"pages "+b.first+"–"+b.last);
-   setStatus("AI extracted batch "+(index+1)+" of "+batches.length+".",35+Math.round((index+1)/batches.length*60));
-  }
-  const extracted=localQuestions.map(q=>({
-   number:0,text:q.text,options:q.options,context:q.context,setId:null,contextPages:[],setPageNumbers:[],sourcePages:[],sourcePageNo:q.sourcePageNo,answer:null,explanation:null,questionType:q.questionType
-  }));
-  for(let i=0;i<results.length;i++){
-   const batch=batches[i],payload=results[i];
-   for(const item of payload.questions){
-    const pageNo=Number(item.source_page)||batch.first;
-    const setPages=(Array.isArray(item.set_pages)?item.set_pages:[]).map(Number).filter(n=>Number.isFinite(n)&&n>0);
-    const optionList=Array.isArray(item.options)?item.options.map((o,k)=>({key:String(o.label||String.fromCharCode(65+k)).replace(/[.)]/g,"").trim().toUpperCase(),text:String(o.text||"").trim()})).filter(o=>o.text):[];
-    const directions=String(item.set_directions||"").trim(),group=String(item.set_id||"").trim();
-    extracted.push({number:0,text:String(item.question_text||"").trim(),options:optionList,context:directions,setId:group?("page"+pageNo+"-"+group):null,contextPages:[],setPageNumbers:setPages,sourcePages:[],sourcePageNo:pageNo,answer:item.answer?String(item.answer).trim().toUpperCase():null,explanation:item.explanation?String(item.explanation):null,questionType:String(item.question_type||"")});
-   }
-  }
-  // Remove duplicate questions caused by the one-page overlap, retaining the richer extraction.
-  extracted.sort((a,b)=>a.sourcePageNo-b.sourcePageNo);
-  const unique=[];
-  const normalizeQuestion=t=>String(t||"").toLowerCase().replace(/[^a-z0-9]+/g," ").trim();
-  for(const q of extracted){
-   if(!q.text||q.text.length<=2)continue;
-   const signature=normalizeQuestion(q.text);
-   const existing=unique.find(x=>x.sourcePageNo===q.sourcePageNo&&normalizeQuestion(x.text)===signature);
-   if(!existing)unique.push(q);
-   else{
-    if(q.options.length>existing.options.length)existing.options=q.options;
-    if(q.context.length>existing.context.length)existing.context=q.context;
-    existing.setPageNumbers=[...new Set([...existing.setPageNumbers,...q.setPageNumbers])];
-    if(!existing.answer&&q.answer)existing.answer=q.answer;
-   }
-  }
-  questions=unique;
-  questions.forEach((q,i)=>{q.number=i+1;q.contextPages=(q.setPageNumbers||[]).map(n=>pageImageMap.get(n)).filter(Boolean);});
-  if(questions.length>500)throw new Error("More than 500 questions were detected. Please split this PDF into smaller papers.");
-  if(!questions.length)throw new Error("Cloudflare AI could read the pages but could not identify any actual questions. Try a clearer PDF or split it into smaller sections.");
-  answers=questions.map(()=>null);marked=questions.map(()=>false);
-  current=0;seconds=estimateTime(questions)*60;
-  hide("uploadPanel");show("testPanel");renderTest();
-  clearInterval(tick);tick=setInterval(()=>{seconds--;renderTimer();if(seconds<=0)submit();},1000);
-  setStatus("Test created: "+questions.length+" questions · estimated time "+estimateTime(questions)+" minutes.",100);
+  if(!allPages.length)throw new Error("No readable pages were found in this PDF.");
+  questions=buildImageQuestions(allPages);
+  if(!questions.length)throw new Error("No question pages could be identified in this PDF.");
+  if(questions.length>500)throw new Error("More than 500 questions were detected. Please split this PDF.");
+  questions.forEach((q,i)=>q.number=i+1);answers=questions.map(()=>null);marked=questions.map(()=>false);
+  current=0;seconds=Math.max(5,Math.ceil(questions.length*1.25))*60;
+  hide("uploadPanel");show("testPanel");renderTest();clearInterval(tick);
+  tick=setInterval(()=>{seconds--;renderTimer();if(seconds<=0)submit();},1000);
+  setStatus("Image-based test created: "+questions.length+" questions · original PDF pages retained · estimated time "+Math.ceil(seconds/60)+" minutes.",100);
  }catch(e){console.error(e);setStatus("Could not create test: "+(e.message||"Unknown error")+". Your PDF has not been saved. You can retry.");$("convertBtn").disabled=false;}
 };
 function renderReview(){
@@ -228,15 +182,16 @@ function getSetHeading(q){
 function renderTest(){
  const q=questions[current];$("testProgress").textContent="Question No. "+(current+1)+" of "+questions.length;$("testBar").style.width=((current+1)/questions.length*100)+"%";
  $("questionText").textContent=q.text;
- $("questionSetLabel").textContent="Question:";
- $("setContext").textContent=q.context||"No shared directions were detected for this question.";
+ $("questionSetLabel").textContent="Question "+(current+1)+" · Original PDF page "+(q.sourcePageNo||"?");
+ $("setContext").textContent=q.context||"No separate shared directions page was detected. The original question page is shown on the right.";
  $("setContext").classList.toggle("pdf-hide",!q.context);
- $("contextVisuals").innerHTML=(q.contextPages||[]).map(p=>'<div class="pdf-muted">Set visual · PDF page '+p.page+'</div><img class="pdf-context-image" alt="Shared DI chart, table or puzzle directions from PDF page '+p.page+'" src="'+p.image+'">').join("");
+ $("contextVisuals").innerHTML=(q.contextPages||[]).map(p=>'<div class="pdf-muted">Shared directions / set material · PDF page '+p.page+'</div><img class="pdf-context-image" alt="Shared directions, DI chart, puzzle or passage from PDF page '+p.page+'" src="'+p.image+'">').join("");
+ $("sourcePages").innerHTML=q.questionImage?'<img class="pdf-question-image" alt="Original PDF page '+q.sourcePageNo+'" src="'+q.questionImage.image+'">':"";
  const heading=getSetHeading(q);
  const headingEl=document.getElementById("contextSetHeading");
  if(headingEl)headingEl.textContent=heading;
  if(!q.contextPages||!q.contextPages.length){$("contextVisuals").innerHTML="";}
- $("sourcePages").innerHTML="";
+
  $("options").innerHTML=q.options.length?q.options.map(o=>'<label class="pdf-option"><input type="radio" name="pdf-answer" value="'+esc(o.key)+'" '+(answers[current]===o.key?"checked":"")+'> <b>'+esc(o.key)+'.</b> '+esc(o.text)+'</label>').join(""):'<p class="pdf-muted">No MCQ options were confidently detected. The question could not be separated into options. Please check the extracted text in review.</p>';
  $("options").querySelectorAll("input").forEach(el=>el.onchange=()=>{answers[current]=el.value;renderPalette();});
  $("markBtn").textContent=marked[current]?"Unmark review":"Mark for review";renderPalette();renderTimer();
