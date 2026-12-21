@@ -2,7 +2,7 @@
  * ScoreFree PDF question extractor using Cloudflare Workers AI.
  * Requires a Workers AI binding named AI. No external API key is used.
  */
-const TEXT_MODEL = "@cf/meta/llama-3.1-8b-instruct-fp8-fast";
+const TEXT_MODEL = "@cf/meta/llama-3.1-8b-instruct-fast";
 const VISION_MODEL = "@cf/meta/llama-3.2-11b-vision-instruct";
 const ALLOWED_ORIGINS = ["https://letscrackitt.github.io"];
 
@@ -70,7 +70,8 @@ export default {
         const result = await env.AI.run(TEXT_MODEL, {
           prompt,
           temperature: 0.1,
-          max_tokens: 7000
+          max_tokens: 7000,
+          response_format: { type: "json_object" }
         });
         const parsed = parseModelJson(result);
         if (!Array.isArray(parsed.questions)) {
