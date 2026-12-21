@@ -74,10 +74,12 @@ export default {
           response_format: { type: "json_object" }
         });
         const parsed = await parseModelJson(result, env);
-        if (!Array.isArray(parsed.questions)) {
-          return json({ error: "Cloudflare AI returned an invalid question list for text pages. Please retry this PDF batch." }, 502, cors);
+        const textQuestions = await normalizeQuestionPayload(parsed, pageText, env);
+        if (!textQuestions) {
+          const keys = parsed && typeof parsed === "object" ? Object.keys(parsed).join(", ") : typeof parsed;
+          return json({ error: "Cloudflare AI response did not contain a questions array. Returned fields: " + keys + ". Please retry with a smaller PDF section." }, 502, cors);
         }
-        questions.push(...parsed.questions);
+        questions.push(...textQuestions);
       }
 
       // Vision model is used only for pages that actually need a chart, diagram, scan or visual reference.
@@ -112,8 +114,9 @@ export default {
             throw visionError;
           }
         }
-        const parsed = parseModelJson(result);
-        if (Array.isArray(parsed.questions)) questions.push(...parsed.questions);
+        const parsed = await parseModelJson(result, env);
+        const visualQuestions = await normalizeQuestionPayload(parsed, prompt, env);
+        if (visualQuestions) questions.push(...visualQuestions);
       }
 
       questions.sort((a, b) => (Number(a.source_page) || 0) - (Number(b.source_page) || 0));
@@ -129,6 +132,48 @@ export default {
     }
   }
 };
+
+
+async function normalizeQuestionPayload(parsed, sourceText, env) {
+  if (Array.isArray(parsed)) return parsed;
+  if (parsed && Array.isArray(parsed.questions)) return parsed.questions;
+  if (parsed && typeof parsed === "object") {
+    for (const key of ["data", "output", "result", "response"]) {
+      const nested = parsed[key];
+      if (Array.isArray(nested)) return nested;
+      if (nested && Array.isArray(nested.questions)) return nested.questions;
+      if (typeof nested === "string") {
+        try {
+          const decoded = JSON.parse(nested);
+          if (Array.isArray(decoded)) return decoded;
+          if (decoded && Array.isArray(decoded.questions)) return decoded.questions;
+        } catch (_) {}
+      }
+    }
+  }
+  // A valid JSON object can still miss the required wrapper. Ask the model to map
+  // its extracted content into the exact contract, without solving or inventing.
+  const repairPrompt = "Convert the model output below into the required JSON object with a top-level questions array and continuation_context string. Each question must use source_page, question_text, options (array of label/text objects), set_id, set_directions, set_pages, question_type, answer, explanation. Preserve only question content actually present in the input. Do not invent or solve anything. If no questions are present, return questions as an empty array. Return JSON only. Model output:\\n" +
+    JSON.stringify(parsed).slice(0, 18000) + "\\nSource PDF text for reference:\\n" + String(sourceText || "").slice(0, 10000);
+  const repaired = await env.AI.run(TEXT_MODEL, {
+    prompt: repairPrompt,
+    temperature: 0,
+    max_tokens: 7000,
+    response_format: { type: "json_object" }
+  });
+  const candidate = typeof repaired === "string" ? repaired : (repaired?.response ?? repaired?.result ?? "");
+  if (candidate && typeof candidate === "object") {
+    if (Array.isArray(candidate.questions)) return candidate.questions;
+    return null;
+  }
+  const raw = String(candidate).trim();
+  const first = raw.indexOf("{"), last = raw.lastIndexOf("}");
+  if (first < 0 || last <= first) return null;
+  try {
+    const decoded = JSON.parse(raw.slice(first, last + 1));
+    return Array.isArray(decoded.questions) ? decoded.questions : null;
+  } catch (_) { return null; }
+}
 
 async function parseModelJson(result, env) {
   const candidate = typeof result === "string" ? result : (result?.response ?? result?.result ?? "");
