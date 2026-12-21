@@ -73,7 +73,7 @@ export default {
           max_tokens: 7000,
           response_format: { type: "json_object" }
         });
-        const parsed = parseModelJson(result);
+        const parsed = await parseModelJson(result, env);
         if (!Array.isArray(parsed.questions)) {
           return json({ error: "Cloudflare AI returned an invalid question list for text pages. Please retry this PDF batch." }, 502, cors);
         }
@@ -130,14 +130,37 @@ export default {
   }
 };
 
-function parseModelJson(result) {
+async function parseModelJson(result, env) {
   const candidate = typeof result === "string" ? result : (result?.response ?? result?.result ?? "");
   if (candidate && typeof candidate === "object") return candidate;
   let raw = String(candidate).trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
   const first = raw.indexOf("{");
   const last = raw.lastIndexOf("}");
-  if (first < 0 || last <= first) throw new Error("AI returned text instead of structured JSON. Please retry.");
-  return JSON.parse(raw.slice(first, last + 1));
+  if (first < 0 || last <= first) throw new Error("AI did not return a JSON object. Please retry with a smaller PDF.");
+  raw = raw.slice(first, last + 1);
+  try {
+    return JSON.parse(raw);
+  } catch (originalError) {
+    // Ask the text model to repair syntax only; do not change or invent question content.
+    const repairPrompt = "Repair the JSON syntax in the input below. Return one valid JSON object only. Preserve every existing value and all question wording exactly. Do not add, remove, summarize, or solve questions. Required top-level shape: {questions:[],continuation_context:\" \"}. Input:\n" + raw.slice(0, 28000);
+    const repaired = await env.AI.run(TEXT_MODEL, {
+      prompt: repairPrompt,
+      temperature: 0,
+      max_tokens: 7000,
+      response_format: { type: "json_object" }
+    });
+    const repairedText = typeof repaired === "string" ? repaired : (repaired?.response ?? repaired?.result ?? "");
+    if (repairedText && typeof repairedText === "object") return repairedText;
+    const repairedRaw = String(repairedText).trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
+    const repairedFirst = repairedRaw.indexOf("{");
+    const repairedLast = repairedRaw.lastIndexOf("}");
+    if (repairedFirst < 0 || repairedLast <= repairedFirst) throw new Error("AI produced malformed JSON and the automatic repair did not return a JSON object.");
+    try {
+      return JSON.parse(repairedRaw.slice(repairedFirst, repairedLast + 1));
+    } catch (repairError) {
+      throw new Error("AI produced malformed JSON and automatic repair failed. Try a smaller PDF batch.");
+    }
+  }
 }
 
 function json(data, status, headers) {
