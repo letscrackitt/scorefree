@@ -129,11 +129,11 @@ function buildImageQuestions(pages){
   const starts=findQuestionStarts(page.text),shared=looksLikeSharedPage(page.text),ref=page.imageRef;
   if(!starts.length){
    if(shared&&ref){activeSet++;activeDirections=[ref];}
-   else if((page.text||"").trim().length>30||ref){output.push({text:"See the original PDF page.",options:blankOptions,context:"",setId:null,contextPages:activeDirections.slice(),setPageNumbers:[],sourcePageNo:page.page,questionImage:ref,answer:null,questionType:"PDF image"});}
+   else if((page.text||"").trim().length>30||ref){output.push({text:"Read the question and printed answer choices in the PDF image on the left. Select A–E here.",options:blankOptions,context:"",setId:null,contextPages:activeDirections.slice(),setPageNumbers:[],sourcePageNo:page.page,questionImage:ref,answer:null,questionType:"PDF image"});}
    continue;
   }
   if(shared&&ref&&!activeDirections.some(p=>p.page===page.page)){activeSet++;activeDirections=[ref];}
-  for(const start of starts){output.push({text:"See the original PDF page.",options:blankOptions,context:activeDirections.length?"Shared directions / set material — refer to the image(s) on the left.":"",setId:activeDirections.length?"set-"+activeSet:null,contextPages:activeDirections.slice(),setPageNumbers:[],sourcePageNo:page.page,questionImage:ref,answer:null,questionType:"PDF image"});}
+  for(const start of starts){output.push({text:"Read the question and printed answer choices in the PDF image on the left. Select A–E here.",options:blankOptions,context:activeDirections.length?"Shared directions / set material — refer to the image(s) on the left.":"",setId:activeDirections.length?"set-"+activeSet:null,contextPages:activeDirections.slice(),setPageNumbers:[],sourcePageNo:page.page,questionImage:ref,answer:null,questionType:"PDF image"});}
  }
  return output;
 }
@@ -183,7 +183,7 @@ function renderTest(){
  const q=questions[current];$("testProgress").textContent="Question No. "+(current+1)+" of "+questions.length;$("testBar").style.width=((current+1)/questions.length*100)+"%";
  $("questionText").textContent=q.text;
  $("questionSetLabel").textContent="Question "+(current+1)+" · Original PDF page "+(q.sourcePageNo||"?");
- $("setContext").textContent=q.context||"No separate shared directions page was detected. The original question page is shown on the right.";
+ $("setContext").textContent=q.context||"No separate shared directions page was detected. Read the question and printed choices in the PDF image on the left, then select A–E here.";
  $("setContext").classList.toggle("pdf-hide",!q.context);
  $("contextVisuals").innerHTML=(q.contextPages||[]).map(p=>'<div class="pdf-muted">Shared directions / set material · PDF page '+p.page+'</div><img class="pdf-context-image" alt="Shared directions, DI chart, puzzle or passage from PDF page '+p.page+'" src="'+p.image+'">').join("");
  $("sourcePages").innerHTML=q.questionImage?'<img class="pdf-question-image" alt="Original PDF page '+q.sourcePageNo+'" src="'+q.questionImage.image+'">':"";
@@ -192,7 +192,7 @@ function renderTest(){
  if(headingEl)headingEl.textContent=heading;
  if(!q.contextPages||!q.contextPages.length){$("contextVisuals").innerHTML="";}
 
- $("options").innerHTML=q.options.length?q.options.map(o=>'<label class="pdf-option"><input type="radio" name="pdf-answer" value="'+esc(o.key)+'" '+(answers[current]===o.key?"checked":"")+'> <b>'+esc(o.key)+'.</b> '+esc(o.text)+'</label>').join(""):'<p class="pdf-muted">No MCQ options were confidently detected. The question could not be separated into options. Please check the extracted text in review.</p>';
+ $("options").innerHTML=q.options.length?q.options.map(o=>'<label class="pdf-option"><input type="radio" name="pdf-answer" value="'+esc(o.key)+'" '+(answers[current]===o.key?"checked":"")+'><b>'+esc(o.key)+'.</b> '+(o.text?esc(o.text):'<span class="pdf-muted">Choose this answer from the PDF image</span>')+'</label>').join(""):'<p class="pdf-muted">No answer choices were found. Refer to the PDF image.</p>';
  $("options").querySelectorAll("input").forEach(el=>el.onchange=()=>{answers[current]=el.value;renderPalette();});
  $("markBtn").textContent=marked[current]?"Unmark review":"Mark for review";renderPalette();renderTimer();
 }
