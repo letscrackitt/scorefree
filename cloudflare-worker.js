@@ -131,8 +131,9 @@ export default {
 };
 
 function parseModelJson(result) {
-  let raw = typeof result === "string" ? result : (result?.response || result?.result || "");
-  raw = String(raw).trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
+  const candidate = typeof result === "string" ? result : (result?.response ?? result?.result ?? "");
+  if (candidate && typeof candidate === "object") return candidate;
+  let raw = String(candidate).trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
   const first = raw.indexOf("{");
   const last = raw.lastIndexOf("}");
   if (first < 0 || last <= first) throw new Error("AI returned text instead of structured JSON. Please retry.");
