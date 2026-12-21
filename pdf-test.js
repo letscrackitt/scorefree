@@ -99,16 +99,16 @@ async function requestBatch(batch, previousContext, batchLabel){
   const detail=String(payload.error||"");
   const quotaExhausted=/per.day|daily quota|requests per day|limit: 0|billing|spend cap|prepay|quota exceeded/i.test(detail);
   if(response.status===429&&quotaExhausted){
-   throw new Error("Google Gemini's project quota or billing limit has been reached. Waiting will not fix a daily quota or billing limit. Check the project's Usage and Rate Limits in Google AI Studio. Details: "+detail);
+   throw new Error("Cloudflare Workers AI's free daily allowance or quota has been reached. Waiting will not fix a daily quota or billing limit. Check the project's Usage and Rate Limits in Google AI Studio. Details: "+detail);
   }
   if((response.status===429||response.status===503||response.status>=500)&&attempt<maxAttempts){
    const retryMatch=detail.match(/retry(?:\s+in)?\s*([0-9.]+)\s*s/i);
    const wait=retryMatch?Math.min(60000,Math.max(3000,Math.ceil(Number(retryMatch[1])*1000))):Math.min(30000,3000*Math.pow(2,attempt-1));
-   setStatus("Google AI returned HTTP "+response.status+" for "+batchLabel+". Details: "+detail+" Retrying in "+Math.ceil(wait/1000)+" seconds…");
+   setStatus("Cloudflare Workers AI returned HTTP "+response.status+" for "+batchLabel+". Details: "+detail+" Retrying in "+Math.ceil(wait/1000)+" seconds…");
    await new Promise(resolve=>setTimeout(resolve,wait));
    continue;
   }
-  throw new Error((detail||("Gemini request failed ("+response.status+")."))+" ["+batchLabel+"]");
+  throw new Error((detail||("Cloudflare AI request failed ("+response.status+")."))+" ["+batchLabel+"]");
  }
  throw new Error("Could not process "+batchLabel+".");
 }
@@ -147,8 +147,8 @@ $("convertBtn").onclick=async()=>{
   const readablePages=allPages.filter(p=>p.text.trim()).length;
   const visualPages=allPages.filter(p=>p.data).length;
   if(!readablePages&&!visualPages)throw new Error("PDF opened ("+pdf.numPages+" pages), but every page was blank or could not be rendered. This file may contain unsupported or damaged page content. Please try exporting it again as a standard PDF.");
-  if(!readablePages&&visualPages)setStatus("This appears to be a scanned PDF. AI will read the rendered page images; this may take longer.",35);
-  // Extract clearly numbered text-only MCQs locally. Send only ambiguous, visual or scanned pages to Gemini.
+  if(!readablePages&&visualPages)setStatus("This appears to be a scanned PDF. Cloudflare AI will read the rendered page images; this may take longer.",35);
+  // Extract clearly numbered text-only MCQs locally. Send only ambiguous, visual or scanned pages to Cloudflare Workers AI.
   const localQuestions=[],aiPages=[];
   for(const page of allPages){
    const local=extractLocalQuestions(page);
@@ -204,7 +204,7 @@ $("convertBtn").onclick=async()=>{
   questions=unique;
   questions.forEach((q,i)=>{q.number=i+1;q.contextPages=(q.setPageNumbers||[]).map(n=>pageImageMap.get(n)).filter(Boolean);});
   if(questions.length>500)throw new Error("More than 500 questions were detected. Please split this PDF into smaller papers.");
-  if(!questions.length)throw new Error("Gemini could read the pages but could not identify any actual questions. Try a clearer PDF or split it into smaller sections.");
+  if(!questions.length)throw new Error("Cloudflare AI could read the pages but could not identify any actual questions. Try a clearer PDF or split it into smaller sections.");
   answers=questions.map(()=>null);marked=questions.map(()=>false);
   current=0;seconds=estimateTime(questions)*60;
   hide("uploadPanel");show("testPanel");renderTest();
