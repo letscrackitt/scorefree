@@ -1,9 +1,24 @@
 /**
- * ScoreFree Gemini PDF question extractor.
- * Keep GEMINI_API_KEY in Cloudflare Worker Secrets, never in this file.
+ * ScoreFree PDF question extractor using Cloudflare Workers AI.
+ * Requires a Workers AI binding named AI. No external API key is used.
  */
-const MODEL = "gemini-3.8-flash";
+const TEXT_MODEL = "@cf/meta/llama-3.1-8b-instruct-fp8-fast";
+const VISION_MODEL = "@cf/meta/llama-3.2-11b-vision-instruct";
 const ALLOWED_ORIGINS = ["https://letscrackitt.github.io"];
+
+const EXTRACTION_RULES = [
+  "You are an expert exam-paper digitisation engine for Indian banking exams (IBPS/SBI/RRB).",
+  "Extract actual individual questions as editable text. Never return a screenshot or whole-page image as a substitute for question text.",
+  "Separate each individual question from shared set directions. question_text contains ONLY the individual question. Put shared instructions, puzzle clues and caselet context in set_directions. Put every option in its own options entry.",
+  "Preserve original wording, mathematical notation, fractions, roots, percentages, equations, units, option labels and original order. Do not invent, solve, paraphrase or omit printed questions.",
+  "A directions block may introduce several questions. Attach the complete shared directions to EVERY question in that set. Do not treat puzzle clues as separate questions.",
+  "For DI, preserve the actual question separately and attach caselet instructions in set_directions. Include the original PDF page numbers containing shared charts/tables/graphs in set_pages.",
+  "For reasoning puzzles, attach all common premises and clues to every question in that set. Keep any required diagram associated with the set.",
+  "For bilingual pages, prefer the clearest English version and do not duplicate Hindi/English as separate questions.",
+  "Options must be separate and in original order. Only provide an answer if an explicit answer key is visible; otherwise null. Do not solve questions.",
+  "Return valid JSON only, with this shape: {questions:[{source_page:number,question_text:string,options:[{label:string,text:string}],set_id:string|null,set_directions:string|null,set_pages:number[],question_type:string,answer:string|null,explanation:string|null}],continuation_context:string}.",
+  "question_text must contain only the individual ask, never a directions block or screenshot description. set_pages must contain only pages with shared visuals needed to answer the set. If uncertain, do not hallucinate."
+].join("\n");
 
 export default {
   async fetch(request, env) {
@@ -18,7 +33,9 @@ export default {
     if (request.method === "OPTIONS") return new Response(null, { headers: cors });
     if (origin && !ALLOWED_ORIGINS.includes(origin)) return json({ error: "Origin not allowed." }, 403, cors);
     if (request.method !== "POST") return json({ error: "Use POST." }, 405, cors);
-    if (!env.GEMINI_API_KEY) return json({ error: "Gemini API key is not configured on the Worker." }, 500, cors);
+    if (!env.AI || typeof env.AI.run !== "function") {
+      return json({ error: "Cloudflare Workers AI binding is missing. Add a Workers AI binding named AI." }, 500, cors);
+    }
 
     try {
       const body = await request.json();
@@ -26,86 +43,100 @@ export default {
         return json({ error: "Send between 1 and 6 PDF pages per batch." }, 400, cors);
       }
 
-      const prompt = [
-        "You are an expert exam-paper digitisation engine for Indian banking exams (IBPS/SBI/RRB).",
-        "PRIMARY TASK: Extract questions as clean, editable text from the supplied PDF PAGE EXTRACTED TEXT. This text is the primary source. Use an attached page image only to recover missing text or understand a chart, graph, table, diagram or visual puzzle. Never return a screenshot or whole-page image as a substitute for question text.",
-        "Separate every individual question from shared set directions. question_text must contain ONLY the individual question being asked. Put shared instructions, puzzle clues and caselet context in set_directions. Put every option in its own options entry. Preserve original wording and order. Never combine question text with options or shared directions.",
-        "Do not invent, solve, paraphrase, or omit printed questions. If extracted text is fragmented, use the page image to reconstruct it. If a page has no questions, do not fabricate one.",
-        "A directions/comprehension block may introduce a set of several questions. Attach the complete shared directions to EVERY question in that set. Preserve the original order.",
-        "DI: put the actual question in question_text and shared caselet instructions in set_directions. List exact PDF page numbers containing the shared chart/table/graph in set_pages. The client shows those visual references separately; do not put whole-page contents into question_text.",
-        "REASONING: include all common puzzle premises, conditions and clues in set_directions for every question in that puzzle. Do not treat clue statements as individual questions. List pages containing a puzzle diagram in set_pages only when a visual is genuinely needed.",
-        "QUANT: preserve mathematical notation, fractions, roots, percentages, equations and units. GA/English: keep each question and its options distinct. For bilingual pages, prefer the clearest English text and do not duplicate Hindi/English as separate questions.",
-        "Options must be separate and in original order. Extract an answer only if an explicit answer key/solution is visible; otherwise use null. Do not solve questions.",
-        "Pages are labelled with their original PDF page numbers. Use those exact numbers in source_page and set_pages.",
-        "Previous batch context (may be empty): " + (body.previousContext || "none"),
-        "Return valid JSON only with this shape: {questions:[{source_page:number,question_text:string,options:[{label:string,text:string}],set_id:string|null,set_directions:string|null,set_pages:[number],question_type:string,answer:string|null,explanation:string|null}],continuation_context:string}. question_text must be only the individual ask, never a whole page, directions block, or screenshot description. set_pages must contain only pages with shared visuals needed to answer the set. If a page has no questions, preserve useful shared directions in continuation_context. If uncertain, do not hallucinate."
-      ].join("\n");
+      const pages = body.pages
+        .map(p => ({
+          page: Number(p.page),
+          text: typeof p.text === "string" ? p.text.slice(0, 24000) : "",
+          data: typeof p.data === "string" && p.data.startsWith("data:image/") ? p.data : ""
+        }))
+        .filter(p => Number.isFinite(p.page) && p.page >= 1);
 
-      const parts = [{ text: prompt }];
-      let validPages = 0;
-      for (const page of body.pages) {
-        const pageNumber = Number(page.page);
-        if (!Number.isFinite(pageNumber) || pageNumber < 1) continue;
-        validPages++;
-        const extractedText = typeof page.text === "string" ? page.text.slice(0, 30000) : "";
-        parts.push({
-          text: "PDF PAGE " + pageNumber + " — EXTRACTED TEXT (PRIMARY SOURCE):\n" +
-            (extractedText.trim() || "[No selectable text on this page; use the attached image if present.]")
+      if (!pages.length) return json({ error: "No valid PDF pages received." }, 400, cors);
+
+      const previousContext = String(body.previousContext || "").slice(0, 5000);
+      const questions = [];
+      const textPages = pages.filter(p => !p.data.trim());
+      const visualPages = pages.filter(p => p.data.trim());
+
+      // Text-only pages are processed together to preserve continuity while avoiding image-model usage.
+      if (textPages.length) {
+        const pageText = textPages.map(p =>
+          "PDF PAGE " + p.page + " — EXTRACTED TEXT:\n" +
+          (p.text.trim() || "[No selectable text]")
+        ).join("\n\n");
+        const prompt = EXTRACTION_RULES +
+          "\nPrevious batch context (may be empty):\n" + (previousContext || "none") +
+          "\nExtract questions from these pages in their original order:\n" + pageText;
+        const result = await env.AI.run(TEXT_MODEL, {
+          prompt,
+          temperature: 0.1,
+          max_tokens: 7000
         });
+        const parsed = parseModelJson(result);
+        if (!Array.isArray(parsed.questions)) {
+          return json({ error: "Cloudflare AI returned an invalid question list for text pages. Please retry this PDF batch." }, 502, cors);
+        }
+        questions.push(...parsed.questions);
+      }
 
-        if (typeof page.data === "string" && page.data.startsWith("data:image/")) {
-          const match = page.data.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
-          if (match) {
-            parts.push({
-              text: "VISUAL REFERENCE FOR PDF PAGE " + pageNumber +
-                ". Use this image only to read diagrams, charts, tables, or text missing from extraction. Do not reproduce the whole page as a question."
+      // Vision model is used only for pages that actually need a chart, diagram, scan or visual reference.
+      for (const page of visualPages) {
+        const match = page.data.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,([\s\S]+)$/);
+        if (!match) continue;
+        const prompt = EXTRACTION_RULES +
+          "\nPrevious batch context (may be empty):\n" + (previousContext || "none") +
+          "\nExtract every question on PDF PAGE " + page.page +
+          ". Use the page image to read scans, charts, tables, diagrams and missing text. " +
+          "The extracted selectable text, if present, is:\n" + (page.text || "[No selectable text; read the image.]");
+        let result;
+        try {
+          result = await env.AI.run(VISION_MODEL, {
+            prompt,
+            image: page.data,
+            temperature: 0.1,
+            max_tokens: 5000
+          });
+        } catch (visionError) {
+          const message = String(visionError?.message || visionError);
+          if (/agreement|license|acceptable use|5016/i.test(message)) {
+            // Cloudflare requires a one-time model licence acknowledgement before first use.
+            await env.AI.run(VISION_MODEL, { prompt: "agree" });
+            result = await env.AI.run(VISION_MODEL, {
+              prompt,
+              image: page.data,
+              temperature: 0.1,
+              max_tokens: 5000
             });
-            parts.push({ inline_data: { mime_type: match[1], data: match[2] } });
+          } else {
+            throw visionError;
           }
         }
+        const parsed = parseModelJson(result);
+        if (Array.isArray(parsed.questions)) questions.push(...parsed.questions);
       }
 
-      if (validPages < 1) return json({ error: "No valid PDF pages received." }, 400, cors);
-
-      const response = await fetch(
-        "https://generativelanguage.googleapis.com/v1beta/models/" + MODEL +
-        ":generateContent?key=" + encodeURIComponent(env.GEMINI_API_KEY),
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            contents: [{ role: "user", parts }],
-            generationConfig: {
-              temperature: 0.1,
-              responseMimeType: "application/json",
-              maxOutputTokens: 12000
-            }
-          })
-        }
-      );
-
-      const result = await response.json();
-      if (!response.ok) {
-        const msg = result?.error?.message || "Gemini API request failed.";
-        const safeStatus = response.status >= 400 && response.status <= 599 ? response.status : 502;
-        return json({ error: msg, upstream_status: response.status }, safeStatus, cors);
-      }
-
-      const raw = result?.candidates?.[0]?.content?.parts?.map(p => p.text || "").join("") || "";
-      if (!raw) return json({ error: "Gemini returned an empty response. Try a smaller batch." }, 502, cors);
-
-      let parsed;
-      try {
-        parsed = JSON.parse(raw.replace(/^\uFEFF/, "").trim());
-      } catch {
-        return json({ error: "Gemini response was not valid JSON. Please retry this batch." }, 502, cors);
-      }
-      return json(parsed, 200, cors);
+      questions.sort((a, b) => (Number(a.source_page) || 0) - (Number(b.source_page) || 0));
+      return json({ questions, continuation_context: "" }, 200, cors);
     } catch (error) {
-      return json({ error: error?.message || "Unexpected Worker error." }, 500, cors);
+      const message = String(error?.message || error || "Unexpected Workers AI error.");
+      const status = /daily free allocation|10,000 neurons|quota/i.test(message) ? 429 : 502;
+      return json({
+        error: status === 429
+          ? "Cloudflare Workers AI free daily allowance has been used up. It resets daily; no payment is required to retry after reset."
+          : "Cloudflare Workers AI could not process this batch: " + message
+      }, status, cors);
     }
   }
 };
+
+function parseModelJson(result) {
+  let raw = typeof result === "string" ? result : (result?.response || result?.result || "");
+  raw = String(raw).trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
+  const first = raw.indexOf("{");
+  const last = raw.lastIndexOf("}");
+  if (first < 0 || last <= first) throw new Error("AI returned text instead of structured JSON. Please retry.");
+  return JSON.parse(raw.slice(first, last + 1));
+}
 
 function json(data, status, headers) {
   return new Response(JSON.stringify(data), {
